@@ -37,6 +37,7 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
         private readonly IEfRepository<Shift> _shiftRepository;
         private readonly IEfRepository<UserMonthlyNightQuota> _monthlyNightQuotaRepository;
         private readonly IEfRepository<ShiftDate> _shiftDateRepository;
+        private readonly IEfRepository<UserMonthlyDayShiftQuota>? _dayShiftQuotaRepository;
         private readonly IMapper _mapper;
         private readonly ILogger<ShiftRequestService> _logger;
 
@@ -49,7 +50,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             IEfRepository<UserMonthlyNightQuota> monthlyNightQuotaRepository,
             IEfRepository<ShiftDate> shiftDateRepository,
             IMapper mapper,
-            ILogger<ShiftRequestService> logger)
+            ILogger<ShiftRequestService> logger,
+            IEfRepository<UserMonthlyDayShiftQuota>? dayShiftQuotaRepository = null)
         {
             _repository = repository;
             _repositoryUser = repositoryUser;
@@ -60,6 +62,7 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             _shiftDateRepository = shiftDateRepository;
             _mapper = mapper;
             _logger = logger;
+            _dayShiftQuotaRepository = dayShiftQuotaRepository;
         }
 
         public async Task<ApiResponse<ShiftRequestDtoGet>> CreateShiftRequestAsync(ShiftRequestDtoAdd dto)
@@ -128,6 +131,29 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                             raw, resolved, dto.UserId);
                         entity.ShiftLabel = resolved;
                     }
+                }
+
+                (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null;
+                if (_dayShiftQuotaRepository != null && entity.RequestDate.HasValue && entity.UserId.HasValue)
+                {
+                    var pc = new PersianCalendar();
+                    var pYear = pc.GetYear(entity.RequestDate.Value);
+                    var pMonth = pc.GetMonth(entity.RequestDate.Value);
+                    var (quotas, _) = await _dayShiftQuotaRepository.GetByFilterAsync(
+                        new SimpleFilter<UserMonthlyDayShiftQuota>(q =>
+                            q.UserId == entity.UserId.Value && q.PersianYear == pYear && q.PersianMonth == pMonth));
+                    var q = quotas.FirstOrDefault();
+                    if (q != null)
+                    {
+                        alternatingInfo = (q.IsWeeklyAlternatingActive, q.FirstWeekShiftLabel);
+                    }
+                }
+
+                var eligibilityError = ValidateShiftRequestUserEligibility(
+                    userDepatment, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.RequestDate, alternatingInfo);
+                if (eligibilityError != null)
+                {
+                    return ApiResponse<ShiftRequestDtoGet>.Fail(eligibilityError);
                 }
 
                 var nightQuotaError = await ValidateNightOnRequestAgainstMonthlyQuotaAsync(entity);
@@ -250,6 +276,29 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                         : (entity.User?.ShiftSubType == ShiftEnums.ShiftSubTypes.FixedEvening
                             ? ShiftEnums.ShiftLabel.Evening
                             : ShiftEnums.ShiftLabel.Morning);
+                }
+
+                (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null;
+                if (_dayShiftQuotaRepository != null && entity.RequestDate.HasValue && entity.UserId.HasValue)
+                {
+                    var pc = new PersianCalendar();
+                    var pYear = pc.GetYear(entity.RequestDate.Value);
+                    var pMonth = pc.GetMonth(entity.RequestDate.Value);
+                    var (quotas, _) = await _dayShiftQuotaRepository.GetByFilterAsync(
+                        new SimpleFilter<UserMonthlyDayShiftQuota>(q =>
+                            q.UserId == entity.UserId.Value && q.PersianYear == pYear && q.PersianMonth == pMonth));
+                    var q = quotas.FirstOrDefault();
+                    if (q != null)
+                    {
+                        alternatingInfo = (q.IsWeeklyAlternatingActive, q.FirstWeekShiftLabel);
+                    }
+                }
+
+                var eligibilityError = ValidateShiftRequestUserEligibility(
+                    entity.User, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.RequestDate, alternatingInfo);
+                if (eligibilityError != null)
+                {
+                    return ApiResponse<ShiftRequestDtoGet>.Fail(eligibilityError);
                 }
 
                 var nightQuotaError = await ValidateNightOnRequestAgainstMonthlyQuotaAsync(entity);
@@ -434,6 +483,24 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             }
         }
 
+
+        private static string? ValidateShiftRequestUserEligibility(
+            User? user,
+            RequestAction? action,
+            RequestType? type,
+            ShiftEnums.ShiftLabel? shiftLabel,
+            DateTime? requestDate = null,
+            (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null)
+        {
+            if (user == null || action != RequestAction.RequestToBeOnShift)
+            {
+                return null;
+            }
+
+            var isFixed = user.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
+            return ValidateOnShiftRequestType(action, type, shiftLabel, isFixed);
+        }
+
         private static string? ValidateOnShiftRequestType(
             RequestAction? action,
             RequestType? type,
@@ -473,6 +540,29 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             if (typeError != null)
             {
                 return typeError;
+            }
+
+            (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null;
+            if (_dayShiftQuotaRepository != null && entity.RequestDate.HasValue && entity.UserId.HasValue)
+            {
+                var pc = new PersianCalendar();
+                var pYear = pc.GetYear(entity.RequestDate.Value);
+                var pMonth = pc.GetMonth(entity.RequestDate.Value);
+                var (quotas, _) = await _dayShiftQuotaRepository.GetByFilterAsync(
+                    new SimpleFilter<UserMonthlyDayShiftQuota>(q =>
+                        q.UserId == entity.UserId.Value && q.PersianYear == pYear && q.PersianMonth == pMonth));
+                var q = quotas.FirstOrDefault();
+                if (q != null)
+                {
+                    alternatingInfo = (q.IsWeeklyAlternatingActive, q.FirstWeekShiftLabel);
+                }
+            }
+
+            var eligibilityError = ValidateShiftRequestUserEligibility(
+                entity.User, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.RequestDate, alternatingInfo);
+            if (eligibilityError != null)
+            {
+                return eligibilityError;
             }
 
             var capacityError = await ValidateOnShiftCapacityAsync(entity);
@@ -694,8 +784,7 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
         /// </summary>
         private async Task<string?> ValidateDailyLeaveCapacityAsync(ShiftRequest entity)
         {
-            if (entity.RequestAction != RequestAction.RequestToBeOffShift ||
-                !entity.RequestDate.HasValue ||
+            if (!entity.RequestDate.HasValue ||
                 entity.User == null ||
                 !entity.User.DepartmentId.HasValue)
             {
@@ -739,6 +828,20 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     r.ShiftLabel == ShiftEnums.ShiftLabel.Night &&
                     r.RequestDate != null &&
                     r.RequestDate.Value.Date == prevDate));
+
+            Dictionary<int, (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)>? weeklyAlternatingLookup = null;
+            if (_dayShiftQuotaRepository != null)
+            {
+                var pc = new PersianCalendar();
+                var pYear = pc.GetYear(requestDate);
+                var pMonth = pc.GetMonth(requestDate);
+                var (quotas, _) = await _dayShiftQuotaRepository.GetByFilterAsync(
+                    new SimpleFilter<UserMonthlyDayShiftQuota>(q =>
+                        q.PersianYear == pYear && q.PersianMonth == pMonth));
+                weeklyAlternatingLookup = quotas.ToDictionary(
+                    q => q.UserId,
+                    q => (q.IsWeeklyAlternatingActive, q.FirstWeekShiftLabel));
+            }
 
             // در صورتی که دپارتمان مسئولیت‌محور (اتاق عمل و ...) باشد
             if (ApprovedResponsibilityCapacityValidator.IsResponsibilityBased(staffingMode, shifts, departmentResponsibilities))
@@ -790,7 +893,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     departmentUsers,
                     maxShiftsPerDay,
                     deptYesterdayNight,
-                    entity);
+                    entity,
+                    weeklyAlternatingLookup);
             }
 
             // حالت سطح‌بندی (LevelBased) یا ساده (Simple)
@@ -889,7 +993,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             var shiftCoverageError = ApprovedLeaveCapacityValidator.ValidateDailyShiftCoverage(
                 specM, specE, specN, yesterdayNightDemand,
                 deptUsersForSpecialty, requestDate, maxShiftsPerDay,
-                approvedSpecialtyRequests, specYesterdayNight, entity);
+                approvedSpecialtyRequests, specYesterdayNight, entity,
+                weeklyAlternatingLookup);
             if (shiftCoverageError != null)
             {
                 return shiftCoverageError;

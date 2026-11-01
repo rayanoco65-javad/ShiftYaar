@@ -605,6 +605,53 @@ public class ShiftCoverageGuardTests
         Assert.Contains(violations, v => v.Contains("ظرفیت تکمیل نشده") && v.Contains("1405/06/03") && v.Contains("4 نفر کسری"));
     }
 
+
+    [Fact]
+    public void ForceFillAllMissingCoverage_RelievesDoubleShiftUserFromNightWhenDayUnderstaffed()
+    {
+        var date = new DateTime(2026, 10, 25);
+        var u1 = MakeUser(1);
+        u1.AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night | UserShiftPermission.MorningEveningSameDay;
+
+        var u2 = MakeUser(2);
+        u2.AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night;
+
+        var constraints = new ShiftConstraints
+        {
+            StartDate = date,
+            EndDate = date,
+            UserConstraints = [u1, u2],
+            ShiftRequirements =
+            [
+                Shift(1, ShiftLabel.Morning, required: 1),
+                Shift(2, ShiftLabel.Evening, required: 1),
+                Shift(3, ShiftLabel.Night, required: 1)
+            ],
+            HardRules = new HardRuleSet
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true
+            },
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 2 }
+        };
+
+        var solution = new ShiftSolution();
+        solution.AddAssignment(u1.UserId, 3, date, ShiftLabel.Night, isOnCall: false);
+        solution.AddAssignment(u2.UserId, 1, date, ShiftLabel.Morning, isOnCall: false);
+
+        var initViolations = ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints);
+        Assert.Single(initViolations);
+
+        ShiftCoverageGuard.ForceFillAllMissingCoverage(solution, constraints);
+
+        var finalViolations = ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints);
+        Assert.Empty(finalViolations);
+
+        Assert.True(solution.HasAssignment(u2.UserId, 3, date));
+        Assert.True(solution.HasAssignment(u1.UserId, 1, date));
+        Assert.True(solution.HasAssignment(u1.UserId, 2, date));
+    }
+
     private static UserConstraint MakeUser(int id) => new()
     {
         UserId = id,

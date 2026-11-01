@@ -94,6 +94,12 @@ public static class ShiftEligibilityGuard
             return true;
         }
 
+        // اسکلتون قفل شده (شامل اسلات‌های جبرانی ضروری)
+        if (solution.IsLockedSkeleton(assignment.UserId, assignment.ShiftId, assignment.Date))
+        {
+            return true;
+        }
+
         var maxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
             ? System.Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
             : 2;

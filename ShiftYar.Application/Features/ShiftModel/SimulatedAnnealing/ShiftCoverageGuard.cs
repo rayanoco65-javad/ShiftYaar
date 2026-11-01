@@ -1,3 +1,4 @@
+using ShiftYar.Application.Features.ShiftModel.Services;
 using ShiftYar.Application.Common.Utilities;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
 using System;
@@ -56,7 +57,8 @@ public static class ShiftCoverageGuard
         ShiftSolution solution,
         ShiftConstraints constraints,
         bool reserveUnmetOnSlots,
-        bool allowEmergencyRelaxation = false)
+        bool allowEmergencyRelaxation = false,
+        bool allowAlternatingRelaxation = false)
     {
         var dates = Enumerable.Range(0, (constraints.EndDate.Date - constraints.StartDate.Date).Days + 1)
             .Select(i => constraints.StartDate.Date.AddDays(i))
@@ -268,6 +270,7 @@ public static class ShiftCoverageGuard
 
         if (maxDaily >= 2)
         {
+            TryRelieveDoubleShiftCapableUsersFromNight(solution, constraints);
             EmergencyFillMissingCoverageWithDoubleShift(solution, constraints);
         }
     }
@@ -400,6 +403,173 @@ public static class ShiftCoverageGuard
                         missing--;
                     }
                 }
+            }
+        }
+    }
+
+
+    /// <summary>
+    /// در روزهایی که کمبود نیرو در شیفت صبح یا عصر وجود دارد و سقف روزانه ۲ شیفت مجاز است،
+    /// اگر شیفت شب به کاربری اختصاص یافته باشد که توانایی کارکرد ۲ شیفت (صبح+عصر) دارد،
+    /// اختصاص آن کاربر به شب باعث هدر رفتن ظرفیت شیفت لانگ در آن روز می‌شود.
+    /// این متد کاربر توانمند در لانگ را از شب آزاد کرده و شیفت شب را به پرسنل تک‌شیفت واجد شرایط می‌دهد
+    /// تا ظرفیت پوشش شیفت‌های روز با لانگ تکمیل شود.
+    /// </summary>
+/// <summary>
+    /// در روزهایی که کمبود نیرو در شیفت صبح یا عصر وجود دارد و سقف روزانه ۲ شیفت مجاز است،
+    /// اگر شیفت شب به کاربری اختصاص یافته باشد که توانایی کارکرد ۲ شیفت (صبح+عصر) دارد،
+    /// اختصاص آن کاربر به شب باعث هدر رفتن ظرفیت شیفت لانگ در آن روز می‌شود.
+    /// این متد کاربر توانمند در لانگ را از شب آزاد کرده و شیفت شب را به پرسنل تک‌شیفت واجد شرایط می‌دهد
+    /// تا ظرفیت پوشش شیفت‌های روز با لانگ تکمیل شود.
+    /// </summary>
+    private static void TryRelieveDoubleShiftCapableUsersFromNight(
+        ShiftSolution solution,
+        ShiftConstraints constraints)
+    {
+        var underViolations = GetUnderCapacityViolations(solution, constraints);
+        if (underViolations.Count == 0)
+        {
+            return;
+        }
+
+        var maxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
+            ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+            : 2;
+
+        if (maxPerDay < 2)
+        {
+            return;
+        }
+
+        var dates = Enumerable.Range(0, (constraints.EndDate.Date - constraints.StartDate.Date).Days + 1)
+            .Select(i => constraints.StartDate.Date.AddDays(i))
+            .ToList();
+
+        var nightReq = constraints.ShiftRequirements.FirstOrDefault(r => r.ShiftLabel == ShiftLabel.Night);
+        var morningReq = constraints.ShiftRequirements.FirstOrDefault(r => r.ShiftLabel == ShiftLabel.Morning);
+        var eveningReq = constraints.ShiftRequirements.FirstOrDefault(r => r.ShiftLabel == ShiftLabel.Evening);
+
+        if (nightReq == null || (morningReq == null && eveningReq == null))
+        {
+            return;
+        }
+
+        foreach (var date in dates)
+        {
+            var morningDeficit = 0;
+            if (morningReq != null)
+            {
+                foreach (var specReq in morningReq.SpecialtyRequirements)
+                {
+                    var day = specReq.ForDay(constraints.IsHoliday(date));
+                    var regular = GetSpecialtyAssignments(solution, constraints, morningReq, date, specReq.SpecialtyId, isOnCall: false);
+                    if (regular.Count < day.RequiredTotalCount)
+                        morningDeficit += (day.RequiredTotalCount - regular.Count);
+                }
+            }
+
+            var eveningDeficit = 0;
+            if (eveningReq != null)
+            {
+                foreach (var specReq in eveningReq.SpecialtyRequirements)
+                {
+                    var day = specReq.ForDay(constraints.IsHoliday(date));
+                    var regular = GetSpecialtyAssignments(solution, constraints, eveningReq, date, specReq.SpecialtyId, isOnCall: false);
+                    if (regular.Count < day.RequiredTotalCount)
+                        eveningDeficit += (day.RequiredTotalCount - regular.Count);
+                }
+            }
+
+            if (morningDeficit == 0 && eveningDeficit == 0)
+            {
+                continue;
+            }
+
+            var nightAssignments = solution.GetShiftAssignments(nightReq.ShiftId, date)
+                .Where(a => !a.IsOnCall)
+                .ToList();
+
+            foreach (var nightAsg in nightAssignments)
+            {
+                var nightUser = constraints.UserConstraints.FirstOrDefault(u => u.UserId == nightAsg.UserId);
+                if (nightUser == null) continue;
+
+                if (!ShiftEligibilityResolver.SupportsMorningEveningCombo(nightUser, maxPerDay))
+                {
+                    continue;
+                }
+
+                // درخواست قطعی حضور در شب
+                var hasLockedNightRequest = solution.IsLockedSkeleton(nightUser.UserId, nightReq.ShiftId, date)
+                    || nightUser.RequiredShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Night);
+                if (hasLockedNightRequest)
+                {
+                    continue;
+                }
+
+                // انتخاب donorCandidate: ترجیحاً کسی که توانایی لانگ ندارد، مجاز به شب است، و استراحت‌های قبل و بعد را نقض نمی‌کند
+                var donorCandidates = constraints.UserConstraints
+                    .Where(u => u.IsActive && u.SpecialtyId == nightUser.SpecialtyId && u.UserId != nightUser.UserId)
+                    .Where(u => u.ShiftType != ShiftTypes.FixedShift)
+                    .Where(u => ShiftEligibilityResolver.HasInherentPermission(u, ShiftLabel.Night))
+                    .Where(u => !u.UnavailableDates.Any(d => d.Date == date.Date))
+                    .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Night))
+                    .Where(u => !u.RequiredShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel != ShiftLabel.Night))
+                    .Where(u => !solution.IsLockedSkeleton(u.UserId, nightReq.ShiftId, date))
+                    .Where(u =>
+                    {
+                        var prevNight = solution.GetUserAssignments(u.UserId, date.AddDays(-1)).Any(a => a.ShiftLabel == ShiftLabel.Night);
+                        if (prevNight) return false;
+
+                        var nextHasLockedMorning = u.RequiredShiftSlots.Any(s => s.Date.Date == date.AddDays(1).Date && s.ShiftLabel == ShiftLabel.Morning);
+                        if (nextHasLockedMorning) return false;
+
+                        return true;
+                    })
+                    .OrderBy(u => ShiftEligibilityResolver.SupportsMorningEveningCombo(u, maxPerDay) ? 1 : 0)
+                    .ThenBy(u => solution.GetUserAssignments(u.UserId, date.AddDays(1)).Any(a => a.ShiftLabel == ShiftLabel.Morning) ? 1 : 0)
+                    .ThenBy(u => solution.GetUserAssignments(u.UserId, date).Count > 0 ? 0 : 1)
+                    .ThenBy(u => u.OvertimeConsent ? 0 : 1)
+                    .ToList();
+
+                var chosenDonor = donorCandidates.FirstOrDefault();
+                if (chosenDonor == null) continue;
+
+                var donorNextMorning = solution.GetUserAssignments(chosenDonor.UserId, date.AddDays(1))
+                    .FirstOrDefault(a => a.ShiftLabel == ShiftLabel.Morning);
+                if (donorNextMorning != null && !solution.IsLockedSkeleton(chosenDonor.UserId, donorNextMorning.ShiftId, date.AddDays(1)))
+                {
+                    solution.RemoveAssignment(chosenDonor.UserId, donorNextMorning.ShiftId, date.AddDays(1), force: true);
+                }
+
+                var donorTodayAsgs = solution.GetUserAssignments(chosenDonor.UserId, date).ToList();
+                foreach (var dasg in donorTodayAsgs)
+                {
+                    solution.RemoveAssignment(chosenDonor.UserId, dasg.ShiftId, date, force: true);
+                }
+                solution.RemoveAssignment(nightUser.UserId, nightReq.ShiftId, date, force: true);
+
+                solution.AddAssignment(chosenDonor.UserId, nightReq.ShiftId, date, ShiftLabel.Night, isOnCall: false);
+
+                if (morningDeficit > 0 && morningReq != null && ShiftEligibilityResolver.HasInherentPermission(nightUser, ShiftLabel.Morning) &&
+                    !nightUser.UnavailableDates.Any(d => d.Date == date.Date) &&
+                    !nightUser.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Morning) &&
+                    !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(nightUser.UserId), date, ShiftLabel.Morning, constraints))
+                {
+                    solution.AddAssignment(nightUser.UserId, morningReq.ShiftId, date, ShiftLabel.Morning, isOnCall: false);
+                    morningDeficit--;
+                }
+
+                if (eveningDeficit > 0 && eveningReq != null && ShiftEligibilityResolver.HasInherentPermission(nightUser, ShiftLabel.Evening) &&
+                    !nightUser.UnavailableDates.Any(d => d.Date == date.Date) &&
+                    !nightUser.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Evening) &&
+                    !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(nightUser.UserId), date, ShiftLabel.Evening, constraints))
+                {
+                    solution.AddAssignment(nightUser.UserId, eveningReq.ShiftId, date, ShiftLabel.Evening, isOnCall: false);
+                    eveningDeficit--;
+                }
+
+                break;
             }
         }
     }
@@ -798,7 +968,8 @@ public static class ShiftCoverageGuard
         DateTime date,
         SpecialtyRequirement specialtyReq,
         bool reserveUnmetOnSlots,
-        bool allowEmergencyRelaxation = false)
+        bool allowEmergencyRelaxation = false,
+        bool allowAlternatingRelaxation = false)
     {
         var day = specialtyReq.ForDay(constraints.IsHoliday(date));
         var needed = day.RequiredTotalCount;
@@ -1246,6 +1417,21 @@ public static class ShiftCoverageGuard
         ShiftLabel label)
     {
         var score = 0;
+
+        if (user.IsWeeklyAlternatingActive && user.FirstWeekShiftLabel.HasValue &&
+            (label == ShiftLabel.Morning || label == ShiftLabel.Evening))
+        {
+            var refStart = constraints.StartDate != default ? constraints.StartDate : WeeklyAlternatingShiftService.GetPersianMonthStart(date);
+            var allowed = WeeklyAlternatingShiftService.GetAllowedDayShiftForDate(date, refStart, user.FirstWeekShiftLabel.Value);
+            if (label == allowed)
+            {
+                score -= 5_000;
+            }
+            else
+            {
+                score += 5_000;
+            }
+        }
 
         var shiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftLabel == label);
         if (shiftReq != null && ShiftManagerRules.RequiresAnyManager(shiftReq))

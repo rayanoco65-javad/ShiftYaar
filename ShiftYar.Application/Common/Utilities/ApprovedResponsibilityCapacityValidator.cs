@@ -557,7 +557,8 @@ public static class ApprovedResponsibilityCapacityValidator
         IEnumerable<User> departmentUsers,
         int maxShiftsPerDay = 1,
         IEnumerable<ShiftRequest>? approvedNightRequestsYesterday = null,
-        ShiftRequest? pendingRequest = null)
+        ShiftRequest? pendingRequest = null,
+        IDictionary<int, (bool IsActive, ShiftLabel? FirstWeekShift)>? userWeeklyAlternatingLookup = null)
     {
         var shiftsList = shifts.ToList();
         var usersList = departmentUsers.ToList();
@@ -615,7 +616,8 @@ public static class ApprovedResponsibilityCapacityValidator
         var shiftCoverageError = ApprovedLeaveCapacityValidator.ValidateDailyShiftCoverage(
             deptM, deptE, deptN, yesterdayNightDemand,
             usersList, requestDate, maxShiftsPerDay,
-            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest);
+            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
+            userWeeklyAlternatingLookup);
         if (shiftCoverageError != null)
         {
             return shiftCoverageError;
@@ -634,6 +636,16 @@ public static class ApprovedResponsibilityCapacityValidator
         var availableLongShifts = ApprovedLeaveCapacityValidator.CalculateMaxLongShifts(
             deptM, deptE, deptN, availableUsers, maxShiftsPerDay,
             approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest);
+
+        var dailyShiftCoverageError = ApprovedLeaveCapacityValidator.ValidateDailyShiftCoverage(
+            deptM, deptE, deptN, yesterdayNightDemand,
+            usersList, requestDate, maxShiftsPerDay,
+            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
+            userWeeklyAlternatingLookup);
+        if (dailyShiftCoverageError != null)
+        {
+            return dailyShiftCoverageError;
+        }
 
         var deptCoverageError = ApprovedLeaveCapacityValidator.ValidateAvailablePersonnelCoverage(
             availableUsers.Count,
