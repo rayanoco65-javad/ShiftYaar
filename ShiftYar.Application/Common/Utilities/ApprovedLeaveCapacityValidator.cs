@@ -216,7 +216,9 @@ public static class ApprovedLeaveCapacityValidator
         int maxShiftsPerDay = 1,
         IEnumerable<ShiftRequest>? approvedRequestsOnDate = null,
         IEnumerable<ShiftRequest>? approvedRequestsYesterday = null,
-        ShiftRequest? pendingRequest = null)
+        ShiftRequest? pendingRequest = null,
+        DateTime? requestDate = null,
+        IDictionary<int, (bool IsActive, ShiftLabel? FirstWeekShift)>? userWeeklyAlternatingLookup = null)
     {
         if (maxShiftsPerDay < 2 || users == null || morningDemand <= 0 || (eveningDemand <= 0 && nightDemand <= 0))
         {
@@ -306,12 +308,12 @@ public static class ApprovedLeaveCapacityValidator
             var canDoMorning = !morningOffUserIds.Contains(uid) &&
                                !todayNightOnUserIds.Contains(uid) &&
                                (!todayEveningOnUserIds.Contains(uid) || CanUserPerformMorningEvening(user, maxShiftsPerDay)) &&
-                               (todayMorningOnUserIds.Contains(uid) || MayUserTakeLabel(user, ShiftLabel.Morning));
+                               (todayMorningOnUserIds.Contains(uid) || (requestDate.HasValue ? MayUserTakeLabelOnDate(user, ShiftLabel.Morning, requestDate.Value, userWeeklyAlternatingLookup) : MayUserTakeLabel(user, ShiftLabel.Morning)));
 
             var canDoEvening = !eveningOffUserIds.Contains(uid) &&
                                !todayNightOnUserIds.Contains(uid) &&
                                (!todayMorningOnUserIds.Contains(uid) || CanUserPerformMorningEvening(user, maxShiftsPerDay)) &&
-                               (todayEveningOnUserIds.Contains(uid) || MayUserTakeLabel(user, ShiftLabel.Evening));
+                               (todayEveningOnUserIds.Contains(uid) || (requestDate.HasValue ? MayUserTakeLabelOnDate(user, ShiftLabel.Evening, requestDate.Value, userWeeklyAlternatingLookup) : MayUserTakeLabel(user, ShiftLabel.Evening)));
 
             var canDoNight = !nightOffUserIds.Contains(uid) &&
                              !todayEveningOnUserIds.Contains(uid) &&
@@ -708,7 +710,9 @@ public static class ApprovedLeaveCapacityValidator
             maxShiftsPerDay,
             approvedRequestsOnDate,
             approvedRequestsYesterday,
-            pendingRequest);
+            pendingRequest,
+            requestDate,
+            userWeeklyAlternatingLookup);
 
         var totalShiftDemand = morningDemand + eveningDemand + nightDemand;
         return ValidateAvailablePersonnelCoverage(

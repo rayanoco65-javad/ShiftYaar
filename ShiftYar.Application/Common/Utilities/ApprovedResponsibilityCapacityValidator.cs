@@ -570,7 +570,8 @@ public static class ApprovedResponsibilityCapacityValidator
         var (deptM, deptE, deptN, _) = CalculateShiftDemandsByLabelForDepartment(shiftsList, isHolidayToday);
         var deptMaxLongShifts = ApprovedLeaveCapacityValidator.CalculateMaxLongShifts(
             deptM, deptE, deptN, usersList, maxShiftsPerDay,
-            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest);
+            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
+            requestDate, userWeeklyAlternatingLookup);
 
         var maxDailyLeaveCapacity = CalculateMaxDailyLeaveCapacity(
             totalActivePersonnel, todayShiftDemand, yesterdayNightDemand, deptMaxLongShifts);
@@ -635,7 +636,8 @@ public static class ApprovedResponsibilityCapacityValidator
 
         var availableLongShifts = ApprovedLeaveCapacityValidator.CalculateMaxLongShifts(
             deptM, deptE, deptN, availableUsers, maxShiftsPerDay,
-            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest);
+            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
+            requestDate, userWeeklyAlternatingLookup);
 
         var dailyShiftCoverageError = ApprovedLeaveCapacityValidator.ValidateDailyShiftCoverage(
             deptM, deptE, deptN, yesterdayNightDemand,
@@ -685,7 +687,8 @@ public static class ApprovedResponsibilityCapacityValidator
 
             var maxLongShiftsR = ApprovedLeaveCapacityValidator.CalculateMaxLongShifts(
                 respM, respE, respN, qualifiedUsersR, maxShiftsPerDay,
-                approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest);
+                approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
+                requestDate, userWeeklyAlternatingLookup);
 
             var effectiveTodayDemandR = Math.Max(0, todayDemandR - maxLongShiftsR);
             var minRequiredR = effectiveTodayDemandR + yesterdayNightDemandR;
@@ -736,7 +739,8 @@ public static class ApprovedResponsibilityCapacityValidator
                 .ToList();
             var availableLongShiftsR = ApprovedLeaveCapacityValidator.CalculateMaxLongShifts(
                 respM, respE, respN, availableQualifiedUsersR, maxShiftsPerDay,
-                approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest);
+                approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
+                requestDate, userWeeklyAlternatingLookup);
 
             var roleCoverageError = ApprovedLeaveCapacityValidator.ValidateAvailablePersonnelCoverage(
                 availableQualifiedUsersR.Count,

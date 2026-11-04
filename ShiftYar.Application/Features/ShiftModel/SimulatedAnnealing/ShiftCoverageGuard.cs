@@ -571,6 +571,122 @@ public static class ShiftCoverageGuard
 
                 break;
             }
+
+            // گام ۲: در صورتی که همچنان کسری در روز جاری وجود دارد، بررسی می‌کنیم آیا پرسنل توانمند در شیفت لانگ (صبح+عصر)
+            // در شب روز گذشته (دیروز) شیفت شب گرفته‌اند و به دلیل استراحت اجباری شب→صبح از شیفت صبح امروز محروم شده‌اند؟
+            if ((morningDeficit > 0 || eveningDeficit > 0) && date > constraints.StartDate)
+            {
+                var yesterday = date.AddDays(-1);
+                var yesterdayNightAssignments = solution.GetShiftAssignments(nightReq.ShiftId, yesterday)
+                    .Where(a => !a.IsOnCall)
+                    .ToList();
+
+                foreach (var yNightAsg in yesterdayNightAssignments)
+                {
+                    var yNightUser = constraints.UserConstraints.FirstOrDefault(u => u.UserId == yNightAsg.UserId);
+                    if (yNightUser == null) continue;
+
+                    if (!ShiftEligibilityResolver.SupportsMorningEveningCombo(yNightUser, maxPerDay))
+                    {
+                        continue;
+                    }
+
+                    if (yNightUser.UnavailableDates.Any(d => d.Date == date.Date))
+                    {
+                        continue;
+                    }
+
+                    var hasLockedNightRequest = solution.IsLockedSkeleton(yNightUser.UserId, nightReq.ShiftId, yesterday)
+                        || yNightUser.RequiredShiftSlots.Any(s => s.Date.Date == yesterday.Date && s.ShiftLabel == ShiftLabel.Night);
+                    if (hasLockedNightRequest)
+                    {
+                        continue;
+                    }
+
+                    // انتخاب اهداکننده برای شب دیروز:
+                    // اولویت ۱: پرسنلی که امروز مرخصی دارند (چون استراحت شب دیروز با مرخصی امروزش همپوشانی دارد و ظرفیت امروز را کم نمی‌کند)
+                    // اولویت ۲: پرسنلی که تک‌شیفت هستند (توانایی لانگ ندارند)
+                    // اولویت ۳: پرسنلی که به دلیل تناوب هفتگی در شیفت کسری‌دار امروز مجاز نیستند
+                    var donorCandidates = constraints.UserConstraints
+                        .Where(u => u.IsActive && u.SpecialtyId == yNightUser.SpecialtyId && u.UserId != yNightUser.UserId)
+                        .Where(u => u.ShiftType != ShiftTypes.FixedShift)
+                        .Where(u => ShiftEligibilityResolver.HasInherentPermission(u, ShiftLabel.Night))
+                        .Where(u => !u.UnavailableDates.Any(d => d.Date == yesterday.Date))
+                        .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == yesterday.Date && s.ShiftLabel == ShiftLabel.Night))
+                        .Where(u => !u.RequiredShiftSlots.Any(s => s.Date.Date == yesterday.Date && s.ShiftLabel != ShiftLabel.Night))
+                        .Where(u => !solution.IsLockedSkeleton(u.UserId, nightReq.ShiftId, yesterday))
+                        .Where(u =>
+                        {
+                            var prevPrevNight = solution.GetUserAssignments(u.UserId, yesterday.AddDays(-1)).Any(a => a.ShiftLabel == ShiftLabel.Night);
+                            if (prevPrevNight) return false;
+
+                            var todayHasLockedMorning = u.RequiredShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Morning);
+                            if (todayHasLockedMorning) return false;
+
+                            return true;
+                        })
+                        .OrderBy(u => u.UnavailableDates.Any(d => d.Date == date.Date) ? 0 : 1)
+                        .ThenBy(u => ShiftEligibilityResolver.SupportsMorningEveningCombo(u, maxPerDay) ? 1 : 0)
+                        .ThenBy(u => !ShiftEligibilityResolver.MayTakeLabelOnDate(u, ShiftLabel.Morning, date, constraints.StartDate) ? 0 : 1)
+                        .ThenBy(u => solution.GetUserAssignments(u.UserId, date).Any(a => a.ShiftLabel == ShiftLabel.Morning) ? 1 : 0)
+                        .ThenBy(u => solution.GetUserAssignments(u.UserId, yesterday).Count > 0 ? 0 : 1)
+                        .ThenBy(u => u.OvertimeConsent ? 0 : 1)
+                        .ToList();
+
+                    var chosenDonor = donorCandidates.FirstOrDefault();
+                    if (chosenDonor == null) continue;
+
+                    var donorTodayMorning = solution.GetUserAssignments(chosenDonor.UserId, date)
+                        .FirstOrDefault(a => a.ShiftLabel == ShiftLabel.Morning);
+                    if (donorTodayMorning != null && !solution.IsLockedSkeleton(chosenDonor.UserId, donorTodayMorning.ShiftId, date))
+                    {
+                        solution.RemoveAssignment(chosenDonor.UserId, donorTodayMorning.ShiftId, date, force: true);
+                        morningDeficit++;
+                    }
+
+                    var donorYesterdayAsgs = solution.GetUserAssignments(chosenDonor.UserId, yesterday).ToList();
+                    foreach (var dasg in donorYesterdayAsgs)
+                    {
+                        solution.RemoveAssignment(chosenDonor.UserId, dasg.ShiftId, yesterday, force: true);
+                    }
+
+                    solution.RemoveAssignment(yNightUser.UserId, nightReq.ShiftId, yesterday, force: true);
+                    solution.AddAssignment(chosenDonor.UserId, nightReq.ShiftId, yesterday, ShiftLabel.Night, isOnCall: false);
+
+                    if (donorYesterdayAsgs.Any(a => a.ShiftLabel == ShiftLabel.Morning) && morningReq != null)
+                    {
+                        solution.AddAssignment(yNightUser.UserId, morningReq.ShiftId, yesterday, ShiftLabel.Morning, isOnCall: false);
+                    }
+                    else if (donorYesterdayAsgs.Any(a => a.ShiftLabel == ShiftLabel.Evening) && eveningReq != null)
+                    {
+                        solution.AddAssignment(yNightUser.UserId, eveningReq.ShiftId, yesterday, ShiftLabel.Evening, isOnCall: false);
+                    }
+
+                    if (morningDeficit > 0 && morningReq != null &&
+                        ShiftEligibilityResolver.HasInherentPermission(yNightUser, ShiftLabel.Morning) &&
+                        ShiftEligibilityResolver.MayTakeLabelOnDate(yNightUser, ShiftLabel.Morning, date, constraints.StartDate) &&
+                        !yNightUser.UnavailableDates.Any(d => d.Date == date.Date) &&
+                        !yNightUser.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Morning) &&
+                        !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(yNightUser.UserId), date, ShiftLabel.Morning, constraints))
+                    {
+                        solution.AddAssignment(yNightUser.UserId, morningReq.ShiftId, date, ShiftLabel.Morning, isOnCall: false);
+                        morningDeficit--;
+                    }
+
+                    if (eveningDeficit > 0 && eveningReq != null &&
+                        ShiftEligibilityResolver.HasInherentPermission(yNightUser, ShiftLabel.Evening) &&
+                        ShiftEligibilityResolver.MayTakeLabelOnDate(yNightUser, ShiftLabel.Evening, date, constraints.StartDate) &&
+                        !yNightUser.UnavailableDates.Any(d => d.Date == date.Date) &&
+                        !yNightUser.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Evening) &&
+                        !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(yNightUser.UserId), date, ShiftLabel.Evening, constraints))
+                    {
+                        solution.AddAssignment(yNightUser.UserId, eveningReq.ShiftId, date, ShiftLabel.Evening, isOnCall: false);
+                        eveningDeficit--;
+                    }
+
+                    break;
+                }
+            }
         }
     }
 
