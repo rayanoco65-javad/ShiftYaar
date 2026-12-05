@@ -126,7 +126,7 @@ public static class ShiftCoverageGuard
 
                 foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                 {
-                    var day = specialtyReq.ForDay(isHoliday);
+                    var day = specialtyReq.ForDate(date, isHoliday);
                     var regular = GetSpecialtyAssignments(
                         solution, constraints, shiftReq, date, specialtyReq.SpecialtyId, isOnCall: false);
                     var onCall = GetSpecialtyAssignments(
@@ -204,7 +204,7 @@ public static class ShiftCoverageGuard
 
                 foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                 {
-                    var day = specialtyReq.ForDay(isHoliday);
+                    var day = specialtyReq.ForDate(date, isHoliday);
                     if (day.RequiredTotalCount <= 0) continue;
 
                     var regular = GetSpecialtyAssignments(
@@ -318,7 +318,7 @@ public static class ShiftCoverageGuard
 
                 foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                 {
-                    var day = specialtyReq.ForDay(constraints.IsHoliday(date));
+                    var day = specialtyReq.ForDate(date, constraints.IsHoliday(date));
                     if (day.RequiredTotalCount <= 0) continue;
 
                     var regular = GetSpecialtyAssignments(
@@ -461,7 +461,7 @@ public static class ShiftCoverageGuard
             {
                 foreach (var specReq in morningReq.SpecialtyRequirements)
                 {
-                    var day = specReq.ForDay(constraints.IsHoliday(date));
+                    var day = specReq.ForDate(date, constraints.IsHoliday(date));
                     var regular = GetSpecialtyAssignments(solution, constraints, morningReq, date, specReq.SpecialtyId, isOnCall: false);
                     if (regular.Count < day.RequiredTotalCount)
                         morningDeficit += (day.RequiredTotalCount - regular.Count);
@@ -473,7 +473,7 @@ public static class ShiftCoverageGuard
             {
                 foreach (var specReq in eveningReq.SpecialtyRequirements)
                 {
-                    var day = specReq.ForDay(constraints.IsHoliday(date));
+                    var day = specReq.ForDate(date, constraints.IsHoliday(date));
                     var regular = GetSpecialtyAssignments(solution, constraints, eveningReq, date, specReq.SpecialtyId, isOnCall: false);
                     if (regular.Count < day.RequiredTotalCount)
                         eveningDeficit += (day.RequiredTotalCount - regular.Count);
@@ -697,7 +697,7 @@ public static class ShiftCoverageGuard
         DateTime date,
         SpecialtyRequirement specialtyReq)
     {
-        var day = specialtyReq.ForDay(constraints.IsHoliday(date));
+        var day = specialtyReq.ForDate(date, constraints.IsHoliday(date));
         var regular = GetSpecialtyAssignments(
             solution, constraints, shiftReq, date, specialtyReq.SpecialtyId, isOnCall: false);
         var approvedRegularCount = regular.Count(a =>
@@ -794,7 +794,7 @@ public static class ShiftCoverageGuard
         var totalRegularAllowed = shiftReq.SpecialtyRequirements
             .Sum(sr =>
             {
-                var day = sr.ForDay(isHoliday);
+                var day = sr.ForDate(date, isHoliday);
                 var regular = GetSpecialtyAssignments(solution, constraints, shiftReq, date, sr.SpecialtyId, isOnCall: false);
                 var approved = regular.Count(a =>
                 {
@@ -1087,7 +1087,7 @@ public static class ShiftCoverageGuard
         bool allowEmergencyRelaxation = false,
         bool allowAlternatingRelaxation = false)
     {
-        var day = specialtyReq.ForDay(constraints.IsHoliday(date));
+        var day = specialtyReq.ForDate(date, constraints.IsHoliday(date));
         var needed = day.RequiredTotalCount;
         if (needed <= 0)
         {

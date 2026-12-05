@@ -92,7 +92,7 @@ public static class ExactDayShiftQuotaGuard
             {
                 foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                 {
-                    var day = specialtyReq.ForDay(constraints.IsHoliday(date));
+                    var day = specialtyReq.ForDate(date, constraints.IsHoliday(date));
                     var needed = day.RequiredTotalCount;
                     if (needed <= 0)
                     {
@@ -223,7 +223,7 @@ public static class ExactDayShiftQuotaGuard
                 continue;
             }
 
-            var day = specialtyReq.ForDay(constraints.IsHoliday(date));
+            var day = specialtyReq.ForDate(date, constraints.IsHoliday(date));
             if (day.RequiredTotalCount <= 0)
             {
                 continue;

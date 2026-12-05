@@ -2796,9 +2796,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 var respReq = new ResponsibilityRequirement
                                 {
                                     DepartmentResponsibilityId = reqSpecialty.DepartmentResponsibilityId.Value,
+                                    SpecialtyId = reqSpecialty.SpecialtyId,
                                     ResponsibilityTitle = reqSpecialty.DepartmentResponsibility?.Title ?? "",
                                     Priority = reqSpecialty.DepartmentResponsibility?.Priority ?? 0,
                                     IsDefault = reqSpecialty.DepartmentResponsibility?.IsDefault ?? false,
+                                    IsOptional = reqSpecialty.IsOptional,
                                     RequiredMaleCount = reqSpecialty.RequiredMaleCount ?? 0,
                                     RequiredFemaleCount = reqSpecialty.RequiredFemaleCount ?? 0,
                                     RequiredTotalCount = reqSpecialty.RequiredTottalCount ?? 0,
@@ -2828,9 +2830,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 var respReq = new ResponsibilityRequirement
                                 {
                                     DepartmentResponsibilityId = reqResp.DepartmentResponsibilityId.Value,
+                                    SpecialtyId = reqResp.DepartmentResponsibility?.SpecialtyId,
                                     ResponsibilityTitle = reqResp.DepartmentResponsibility?.Title ?? "",
                                     Priority = reqResp.DepartmentResponsibility?.Priority ?? 0,
                                     IsDefault = reqResp.DepartmentResponsibility?.IsDefault ?? false,
+                                    IsOptional = reqResp.IsOptional,
                                     RequiredMaleCount = reqResp.RequiredMaleCount ?? 0,
                                     RequiredFemaleCount = reqResp.RequiredFemaleCount ?? 0,
                                     RequiredTotalCount = reqResp.RequiredTotalCount ?? 0,
@@ -3545,6 +3549,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     request.DepartmentId, constraints.UserConstraints.Count, constraints.ShiftRequirements.Count);
 
                 NightQuotaEligibility.ClampInfeasibleQuotas(constraints);
+                ShiftResponsibilityRules.ApplyOptionalResponsibilityPrecheck(constraints);
 
                 return constraints;
             }
@@ -3581,6 +3586,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
             {
                 ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(solution, constraints);
                 freshViolations.AddRange(ShiftResponsibilityRules.GetViolations(solution, constraints));
+                freshViolations.AddRange(ShiftResponsibilityRules.GetOptionalWarnings(solution, constraints));
             }
 
             solution.Violations = freshViolations;
@@ -3758,7 +3764,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         HolidayRequiredTotalCount = specialtyReq.HolidayRequiredTotalCount,
                         HolidayOnCallMaleCount = specialtyReq.HolidayOnCallMaleCount,
                         HolidayOnCallFemaleCount = specialtyReq.HolidayOnCallFemaleCount,
-                        HolidayOnCallTotalCount = specialtyReq.HolidayOnCallTotalCount
+                        HolidayOnCallTotalCount = specialtyReq.HolidayOnCallTotalCount,
+                        DateOverrides = specialtyReq.DateOverrides.ToDictionary(
+                            kvp => kvp.Key,
+                            kvp => (kvp.Value.RequiredMaleCount, kvp.Value.RequiredFemaleCount, kvp.Value.RequiredTotalCount,
+                                    kvp.Value.OnCallMaleCount, kvp.Value.OnCallFemaleCount, kvp.Value.OnCallTotalCount))
                     };
 
                     ortoolsShift.SpecialtyRequirements.Add(ortoolsSpecialtyReq);

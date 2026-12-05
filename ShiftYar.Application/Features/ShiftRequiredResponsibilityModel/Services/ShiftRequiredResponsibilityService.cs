@@ -80,7 +80,8 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
                     RequiredTotalCount = s.RequiredTottalCount,
                     HolidayRequiredMaleCount = s.HolidayRequiredMaleCount,
                     HolidayRequiredFemaleCount = s.HolidayRequiredFemaleCount,
-                    HolidayRequiredTotalCount = s.HolidayRequiredTottalCount
+                    HolidayRequiredTotalCount = s.HolidayRequiredTottalCount,
+                    IsOptional = s.IsOptional
                 }).ToList();
             }
 
@@ -112,7 +113,8 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
                     RequiredTotalCount = specItem.RequiredTottalCount,
                     HolidayRequiredMaleCount = specItem.HolidayRequiredMaleCount,
                     HolidayRequiredFemaleCount = specItem.HolidayRequiredFemaleCount,
-                    HolidayRequiredTotalCount = specItem.HolidayRequiredTottalCount
+                    HolidayRequiredTotalCount = specItem.HolidayRequiredTottalCount,
+                    IsOptional = specItem.IsOptional
                 };
                 return ApiResponse<ShiftRequiredResponsibilityDtoGet>.Success(dto);
             }
@@ -168,6 +170,7 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
                     HolidayRequiredMaleCount = dto.HolidayRequiredMaleCount,
                     HolidayRequiredFemaleCount = dto.HolidayRequiredFemaleCount,
                     HolidayRequiredTottalCount = dto.HolidayRequiredTotalCount,
+                    IsOptional = dto.IsOptional,
                     CreateDate = DateTime.Now,
                     TheUserId = currentUserId
                 };
@@ -181,6 +184,7 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
                 specRecord.HolidayRequiredMaleCount = dto.HolidayRequiredMaleCount;
                 specRecord.HolidayRequiredFemaleCount = dto.HolidayRequiredFemaleCount;
                 specRecord.HolidayRequiredTottalCount = dto.HolidayRequiredTotalCount;
+                specRecord.IsOptional = dto.IsOptional;
                 if (!specRecord.SpecialtyId.HasValue && resolvedSpecialtyId.HasValue)
                 {
                     specRecord.SpecialtyId = resolvedSpecialtyId;
@@ -238,6 +242,7 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
                 specRecord.HolidayRequiredMaleCount = entity.HolidayRequiredMaleCount;
                 specRecord.HolidayRequiredFemaleCount = entity.HolidayRequiredFemaleCount;
                 specRecord.HolidayRequiredTottalCount = entity.HolidayRequiredTotalCount;
+                specRecord.IsOptional = entity.IsOptional;
                 specRecord.UpdateDate = DateTime.Now;
                 specRecord.TheUserId = currentUserId;
                 _specialtyReqRepository.Update(specRecord);
@@ -266,6 +271,7 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
                     HolidayRequiredMaleCount = entity.HolidayRequiredMaleCount,
                     HolidayRequiredFemaleCount = entity.HolidayRequiredFemaleCount,
                     HolidayRequiredTottalCount = entity.HolidayRequiredTotalCount,
+                    IsOptional = entity.IsOptional,
                     CreateDate = DateTime.Now,
                     TheUserId = currentUserId
                 };

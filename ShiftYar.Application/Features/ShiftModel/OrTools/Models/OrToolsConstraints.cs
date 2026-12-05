@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -128,6 +128,19 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTotalCount { get; set; }
+
+        public Dictionary<DateTime, (int RequiredMaleCount, int RequiredFemaleCount, int RequiredTotalCount,
+                int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount)> DateOverrides { get; set; } = new();
+
+        public (int RequiredMaleCount, int RequiredFemaleCount, int RequiredTotalCount,
+                int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount) ForDate(DateTime date, bool isHoliday)
+        {
+            if (DateOverrides.TryGetValue(date.Date, out var ov))
+            {
+                return ov;
+            }
+            return ForDay(isHoliday);
+        }
 
         public (int RequiredMaleCount, int RequiredFemaleCount, int RequiredTotalCount,
                 int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount) ForDay(bool isHoliday)

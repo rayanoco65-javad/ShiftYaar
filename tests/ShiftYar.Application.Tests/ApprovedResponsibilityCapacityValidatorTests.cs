@@ -571,5 +571,50 @@ public class ApprovedResponsibilityCapacityValidatorTests
             coverageShortageError.Contains("امکان تأیید مرخصی در تاریخ") ||
             coverageShortageError.Contains("ظرفیت مرخصی روزانه در تاریخ"));
     }
+
+    [Fact]
+    public void ValidateDailyLeaveCapacity_WhenSoleHolderOfOptionalRoleRequestsLeave_AllowsLeave()
+    {
+        var respManager = new DepartmentResponsibility { Id = 201, Title = "مسئول شیفت", IsDefault = false };
+        var respCirc = new DepartmentResponsibility { Id = 202, Title = "سیرکولر", IsDefault = true };
+
+        var shifts = new List<Shift>
+        {
+            new()
+            {
+                Label = ShiftLabel.Morning,
+                RequiredResponsibilities = new List<ShiftRequiredResponsibility>
+                {
+                    new() { DepartmentResponsibilityId = 201, DepartmentResponsibility = respManager, RequiredTotalCount = 1, IsOptional = true },
+                    new() { DepartmentResponsibilityId = 202, DepartmentResponsibility = respCirc, RequiredTotalCount = 5, IsOptional = false }
+                }
+            }
+        };
+
+        var soleManager = new User
+        {
+            Id = 1,
+            FullName = "تنها مسئول شیفت",
+            UserResponsibilities = new List<UserDepartmentResponsibility> { new() { DepartmentResponsibilityId = 201 } }
+        };
+
+        var allUsers = new List<User> { soleManager };
+        for (var i = 2; i <= 8; i++)
+        {
+            allUsers.Add(new User { Id = i, FullName = $"پرسنل {i}" });
+        }
+
+        var error = ApprovedResponsibilityCapacityValidator.ValidateDailyLeaveCapacity(
+            shifts,
+            new DateTime(2026, 10, 10),
+            isHolidayToday: false,
+            isHolidayYesterday: false,
+            soleManager,
+            new List<DepartmentResponsibility> { respManager, respCirc },
+            new List<ShiftRequest>(),
+            allUsers);
+
+        Assert.Null(error);
+    }
 }
 

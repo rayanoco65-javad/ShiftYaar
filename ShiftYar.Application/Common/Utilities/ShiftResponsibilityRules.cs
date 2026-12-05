@@ -15,6 +15,98 @@ namespace ShiftYar.Application.Common.Utilities
     /// </summary>
     public static class ShiftResponsibilityRules
     {
+        /// <summary>
+        /// پیش‌بررسی نقش‌های اختیاری (IsOptional):
+        /// برای هر (تاریخ، شیفت) بررسی می‌کند چه تعداد پرسنل فعال و واجد شرایط در آن روز در دسترس هستند
+        /// (مرخصی یا عدم حضور ثبت‌شده ندارند و مجاز به گرفتن آن شیفت هستند).
+        /// اگر تعداد پرسنل در دسترس کمتر از نیاز نقش اختیاری باشد، ظرفیت مؤثر آن نقش و ظرفیت کل متناظر در
+        /// SpecialtyRequirements برای همان روز کاهش می‌یابد و یک هشدار ثبت می‌شود.
+        /// </summary>
+        public static void ApplyOptionalResponsibilityPrecheck(ShiftConstraints constraints)
+        {
+            if (constraints == null || !IsApplicable(constraints)) return;
+
+            for (var date = constraints.StartDate.Date; date <= constraints.EndDate.Date; date = date.AddDays(1))
+            {
+                var isHoliday = constraints.IsHoliday(date);
+                var persianDate = DateConverter.ConvertToPersianDate(date);
+
+                foreach (var shiftReq in constraints.ShiftRequirements)
+                {
+                    if (shiftReq.ResponsibilityRequirements == null || shiftReq.ResponsibilityRequirements.Count == 0)
+                        continue;
+
+                    foreach (var req in shiftReq.ResponsibilityRequirements.Where(r => r.IsOptional))
+                    {
+                        var dayCounts = req.ForDay(isHoliday);
+                        if (dayCounts.RequiredTotalCount <= 0) continue;
+
+                        var eligibleUsers = constraints.UserConstraints
+                            .Where(u => u.IsActive)
+                            .Where(u => u.CanPerformResponsibility(req.DepartmentResponsibilityId, req.IsDefault))
+                            .Where(u => !u.UnavailableDates.Any(d => d.Date == date))
+                            .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == date && s.ShiftLabel == shiftReq.ShiftLabel))
+                            .Where(u => ShiftEligibilityResolver.MayTakeLabelOnDate(u, shiftReq.ShiftLabel, date, constraints.StartDate))
+                            .Where(u => constraints.StaffingMode == DepartmentStaffingMode.ResponsibilityBased
+                                        || !req.SpecialtyId.HasValue
+                                        || req.SpecialtyId.Value <= 0
+                                        || u.SpecialtyId <= 0
+                                        || u.SpecialtyId == req.SpecialtyId.Value)
+                            .ToList();
+
+                        var availMale = eligibleUsers.Count(u => u.Gender == UserGender.Male);
+                        var availFemale = eligibleUsers.Count(u => u.Gender == UserGender.Female);
+                        var availTotal = eligibleUsers.Count;
+
+                        var effMale = Math.Min(dayCounts.RequiredMaleCount, availMale);
+                        var effFemale = Math.Min(dayCounts.RequiredFemaleCount, availFemale);
+                        var effTotal = Math.Min(dayCounts.RequiredTotalCount, availTotal);
+
+                        if (effTotal < dayCounts.RequiredTotalCount ||
+                            effMale < dayCounts.RequiredMaleCount ||
+                            effFemale < dayCounts.RequiredFemaleCount)
+                        {
+                            req.DateOverrides[date] = new ResponsibilityDayCounts(effMale, effFemale, effTotal);
+
+                            var deltaTotal = Math.Max(0, dayCounts.RequiredTotalCount - effTotal);
+                            var deltaMale = Math.Max(0, dayCounts.RequiredMaleCount - effMale);
+                            var deltaFemale = Math.Max(0, dayCounts.RequiredFemaleCount - effFemale);
+
+                            var targetSpecReq =
+                                (req.SpecialtyId.HasValue && req.SpecialtyId.Value > 0
+                                    ? shiftReq.SpecialtyRequirements.FirstOrDefault(sr => sr.SpecialtyId == req.SpecialtyId.Value)
+                                    : null)
+                                ?? (shiftReq.SpecialtyRequirements.Count == 1
+                                    ? shiftReq.SpecialtyRequirements[0]
+                                    : shiftReq.SpecialtyRequirements.FirstOrDefault(sr => sr.SpecialtyId == 0));
+
+                            if (targetSpecReq != null && (deltaTotal > 0 || deltaMale > 0 || deltaFemale > 0))
+                            {
+                                var currentSpec = targetSpecReq.ForDate(date, isHoliday);
+                                var newTotal = Math.Max(0, currentSpec.RequiredTotalCount - deltaTotal);
+                                var newMale = Math.Min(newTotal, Math.Max(0, currentSpec.RequiredMaleCount - deltaMale));
+                                var newFemale = Math.Min(Math.Max(0, newTotal - newMale), Math.Max(0, currentSpec.RequiredFemaleCount - deltaFemale));
+
+                                targetSpecReq.DateOverrides[date] = currentSpec with
+                                {
+                                    RequiredMaleCount = newMale,
+                                    RequiredFemaleCount = newFemale,
+                                    RequiredTotalCount = newTotal
+                                };
+                            }
+
+                            var title = !string.IsNullOrEmpty(req.ResponsibilityTitle)
+                                ? req.ResponsibilityTitle
+                                : constraints.ResponsibilityTitles.GetValueOrDefault(req.DepartmentResponsibilityId, "مسئولیت");
+
+                            constraints.OptionalResponsibilityWarnings.Add(
+                                $"هشدار (نقش اختیاری): به دلیل عدم دسترسی نیروی واجد شرایط برای '{title}' در شیفت {shiftReq.ShiftLabel} تاریخ {persianDate} ({date:yyyy-MM-dd})، ظرفیت این نقش از {dayCounts.RequiredTotalCount} به {effTotal} نفر کاهش یافت.");
+                        }
+                    }
+                }
+            }
+        }
+
         public static bool IsApplicable(ShiftConstraints constraints)
         {
             if (constraints == null) return false;
@@ -67,7 +159,7 @@ namespace ShiftYar.Application.Common.Utilities
             var order = 0;
             foreach (var req in (shiftReq.ResponsibilityRequirements ?? new List<ResponsibilityRequirement>()))
             {
-                var dayCounts = req.ForDay(isHoliday);
+                var dayCounts = req.ForDate(date, isHoliday);
                 var requiredMale = dayCounts.RequiredMaleCount;
                 var requiredFemale = dayCounts.RequiredFemaleCount;
                 var requiredTotal = dayCounts.RequiredTotalCount;
@@ -235,7 +327,7 @@ namespace ShiftYar.Application.Common.Utilities
 
                     foreach (var req in shiftReq.ResponsibilityRequirements)
                     {
-                        var dayCounts = req.ForDay(isHoliday);
+                        var dayCounts = req.ForDate(date, isHoliday);
                         if (dayCounts.RequiredTotalCount <= 0) continue;
 
                         var assigneesWithResp = slotAssignments
@@ -246,17 +338,20 @@ namespace ShiftYar.Application.Common.Utilities
                         var females = assigneesWithResp.Count(a => usersMap.TryGetValue(a.UserId, out var u) && u.Gender == UserGender.Female);
                         var total = assigneesWithResp.Count;
 
+                        var genderWeight = req.IsOptional ? 20000.0 : 40000.0;
+                        var totalWeight = req.IsOptional ? 25000.0 : 50000.0;
+
                         if (dayCounts.RequiredMaleCount > 0 && males < dayCounts.RequiredMaleCount)
                         {
-                            penalty += (dayCounts.RequiredMaleCount - males) * 40000.0;
+                            penalty += (dayCounts.RequiredMaleCount - males) * genderWeight;
                         }
                         if (dayCounts.RequiredFemaleCount > 0 && females < dayCounts.RequiredFemaleCount)
                         {
-                            penalty += (dayCounts.RequiredFemaleCount - females) * 40000.0;
+                            penalty += (dayCounts.RequiredFemaleCount - females) * genderWeight;
                         }
                         if (total < dayCounts.RequiredTotalCount)
                         {
-                            penalty += (dayCounts.RequiredTotalCount - total) * 50000.0;
+                            penalty += (dayCounts.RequiredTotalCount - total) * totalWeight;
                         }
                     }
                 }
@@ -292,7 +387,9 @@ namespace ShiftYar.Application.Common.Utilities
 
                     foreach (var req in shiftReq.ResponsibilityRequirements)
                     {
-                        var dayCounts = req.ForDay(isHoliday);
+                        if (req.IsOptional) continue;
+
+                        var dayCounts = req.ForDate(date, isHoliday);
                         if (dayCounts.RequiredTotalCount <= 0) continue;
 
                         var assigneesWithResp = slotAssignments
@@ -319,6 +416,66 @@ namespace ShiftYar.Application.Common.Utilities
             }
 
             return violations;
+        }
+
+        /// <summary>
+        /// استخراج هشدارهای غیربحرانی برای نقش‌های اختیاری (چه در پیش‌بررسی و چه در صورت عدم امکان تخصیص حین زمان‌بندی)
+        /// </summary>
+        public static List<string> GetOptionalWarnings(ShiftSolution solution, ShiftConstraints constraints)
+        {
+            var warnings = new List<string>();
+            if (constraints == null || !IsApplicable(constraints)) return warnings;
+
+            if (constraints.OptionalResponsibilityWarnings.Count > 0)
+            {
+                warnings.AddRange(constraints.OptionalResponsibilityWarnings);
+            }
+
+            if (solution == null) return warnings;
+
+            var usersMap = constraints.UserConstraints.GroupBy(u => u.UserId).ToDictionary(g => g.Key, g => g.First());
+
+            for (var date = constraints.StartDate.Date; date <= constraints.EndDate.Date; date = date.AddDays(1))
+            {
+                var isHoliday = constraints.IsHoliday(date);
+                var persianDate = DateConverter.ConvertToPersianDate(date);
+                foreach (var shiftReq in constraints.ShiftRequirements)
+                {
+                    if (shiftReq.ResponsibilityRequirements == null || shiftReq.ResponsibilityRequirements.Count == 0) continue;
+
+                    var slotAssignments = solution.GetShiftAssignments(shiftReq.ShiftId, date)
+                        .Where(a => !a.IsOnCall)
+                        .ToList();
+
+                    foreach (var req in shiftReq.ResponsibilityRequirements.Where(r => r.IsOptional))
+                    {
+                        var dayCounts = req.ForDate(date, isHoliday);
+                        if (dayCounts.RequiredTotalCount <= 0) continue;
+
+                        var assigneesWithResp = slotAssignments
+                            .Where(a => a.ResponsibilityId == req.DepartmentResponsibilityId)
+                            .ToList();
+
+                        var males = assigneesWithResp.Count(a => usersMap.TryGetValue(a.UserId, out var u) && u.Gender == UserGender.Male);
+                        var females = assigneesWithResp.Count(a => usersMap.TryGetValue(a.UserId, out var u) && u.Gender == UserGender.Female);
+                        var total = assigneesWithResp.Count;
+
+                        if (total < dayCounts.RequiredTotalCount ||
+                            (dayCounts.RequiredMaleCount > 0 && males < dayCounts.RequiredMaleCount) ||
+                            (dayCounts.RequiredFemaleCount > 0 && females < dayCounts.RequiredFemaleCount))
+                        {
+                            var title = !string.IsNullOrEmpty(req.ResponsibilityTitle)
+                                ? req.ResponsibilityTitle
+                                : constraints.ResponsibilityTitles.GetValueOrDefault(req.DepartmentResponsibilityId, "مسئولیت");
+
+                            warnings.Add($"هشدار (نقش اختیاری): در شیفت {shiftReq.ShiftLabel} تاریخ {persianDate} ({date:yyyy-MM-dd}) مسئولیت '{title}' تکمیل نشد " +
+                                         $"(نیاز اختیاری={dayCounts.RequiredTotalCount} | موجود={total}).");
+                        }
+                    }
+                }
+            }
+
+            return warnings;
         }
 
         /// <summary>
@@ -361,7 +518,7 @@ namespace ShiftYar.Application.Common.Utilities
 
                         foreach (var req in shiftReq.ResponsibilityRequirements)
                         {
-                            var dayCounts = req.ForDay(isHoliday);
+                            var dayCounts = req.ForDate(date, isHoliday);
                             if (dayCounts.RequiredTotalCount <= 0) continue;
 
                             var assigneesWithResp = slotAssignments
@@ -454,7 +611,7 @@ namespace ShiftYar.Application.Common.Utilities
                                 .OrderByDescending(a => a.ResponsibilityId == defaultId ? 1 : 0)
                                 .ToList();
 
-                            var prevSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDay(isHoliday).RequiredTotalCount, slotAssignments.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                            var prevSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, slotAssignments.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
                             var repaired = false;
 
                             // استراتژی ۱: جایگزینی با پرسنل آزاد و واجد شرایط در این روز
@@ -493,7 +650,7 @@ namespace ShiftYar.Application.Common.Utilities
                                             constraints.UserConstraints,
                                             constraints.DefaultDepartmentResponsibilityId);
 
-                                        var newSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDay(isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                        var newSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
                                         if (newSatisfied > prevSatisfied)
                                         {
                                             repaired = true;
@@ -551,7 +708,7 @@ namespace ShiftYar.Application.Common.Utilities
 
                                     if (swapCandidates.Count == 0) continue;
 
-                                    var prevSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDay(isHoliday).RequiredTotalCount, otherSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                    var prevSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, otherSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
 
                                     foreach (var otherAssignee in swapCandidates)
                                     {
@@ -608,8 +765,8 @@ namespace ShiftYar.Application.Common.Utilities
                                                     constraints.UserConstraints,
                                                     constraints.DefaultDepartmentResponsibilityId);
 
-                                                var newSatisfiedThis = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDay(isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
-                                                var newSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDay(isHoliday).RequiredTotalCount, newOtherAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                                var newSatisfiedThis = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                                var newSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newOtherAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
 
                                                 if (newSatisfiedThis > prevSatisfied && newSatisfiedOther >= prevSatisfiedOther)
                                                 {

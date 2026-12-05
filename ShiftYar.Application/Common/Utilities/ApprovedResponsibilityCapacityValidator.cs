@@ -25,6 +25,7 @@ public static class ApprovedResponsibilityCapacityValidator
         public string ResponsibilityTitle { get; set; } = string.Empty;
         public bool IsDefault { get; set; }
         public int Priority { get; set; }
+        public bool IsOptional { get; set; }
         public int RequiredTotalCount { get; set; }
         public int RequiredMaleCount { get; set; }
         public int RequiredFemaleCount { get; set; }
@@ -110,6 +111,7 @@ public static class ApprovedResponsibilityCapacityValidator
                         ResponsibilityTitle = rs.DepartmentResponsibility?.Title ?? string.Empty,
                         Priority = rs.DepartmentResponsibility?.Priority ?? 0,
                         IsDefault = rs.DepartmentResponsibility?.IsDefault ?? false,
+                        IsOptional = rs.IsOptional,
                         RequiredTotalCount = total,
                         RequiredMaleCount = male,
                         RequiredFemaleCount = female
@@ -142,6 +144,7 @@ public static class ApprovedResponsibilityCapacityValidator
                         ResponsibilityTitle = rr.DepartmentResponsibility?.Title ?? string.Empty,
                         Priority = rr.DepartmentResponsibility?.Priority ?? 0,
                         IsDefault = rr.DepartmentResponsibility?.IsDefault ?? false,
+                        IsOptional = rr.IsOptional,
                         RequiredTotalCount = total,
                         RequiredMaleCount = male,
                         RequiredFemaleCount = female
@@ -229,7 +232,8 @@ public static class ApprovedResponsibilityCapacityValidator
         IEnumerable<Shift> shifts,
         int respId,
         bool isHoliday,
-        ShiftLabel? labelFilter = null)
+        ShiftLabel? labelFilter = null,
+        bool includeOptional = true)
     {
         var total = 0;
         foreach (var shift in shifts)
@@ -240,7 +244,8 @@ public static class ApprovedResponsibilityCapacityValidator
             }
 
             var demands = ResolveResponsibilityDemands(shift, isHoliday);
-            var matching = demands.FirstOrDefault(d => d.DepartmentResponsibilityId == respId);
+            var matching = demands.FirstOrDefault(d =>
+                d.DepartmentResponsibilityId == respId && (includeOptional || !d.IsOptional));
             if (matching != null)
             {
                 total += matching.RequiredTotalCount;
@@ -286,13 +291,15 @@ public static class ApprovedResponsibilityCapacityValidator
     public static (int morningDemand, int eveningDemand, int nightDemand, int otherDemand) CalculateShiftDemandsByLabelForResponsibility(
         IEnumerable<Shift> shifts,
         int respId,
-        bool isHoliday)
+        bool isHoliday,
+        bool includeOptional = true)
     {
         int morning = 0, evening = 0, night = 0, other = 0;
         foreach (var shift in shifts)
         {
             var demands = ResolveResponsibilityDemands(shift, isHoliday);
-            var matching = demands.FirstOrDefault(d => d.DepartmentResponsibilityId == respId);
+            var matching = demands.FirstOrDefault(d =>
+                d.DepartmentResponsibilityId == respId && (includeOptional || !d.IsOptional));
             if (matching == null || matching.RequiredTotalCount <= 0) continue;
 
             var label = shift.Label ?? ShiftLabelResolver.InferLabelFromStartTime(shift);
@@ -674,11 +681,11 @@ public static class ApprovedResponsibilityCapacityValidator
                 continue;
             }
 
-            var todayDemandR = CalculateDemandForResponsibility(shiftsList, respId, isHolidayToday);
+            var todayDemandR = CalculateDemandForResponsibility(shiftsList, respId, isHolidayToday, includeOptional: false);
             var yesterdayNightDemandR = CalculateDemandForResponsibility(
-                shiftsList, respId, isHolidayYesterday, ShiftLabel.Night);
+                shiftsList, respId, isHolidayYesterday, ShiftLabel.Night, includeOptional: false);
 
-            var (respM, respE, respN, _) = CalculateShiftDemandsByLabelForResponsibility(shiftsList, respId, isHolidayToday);
+            var (respM, respE, respN, _) = CalculateShiftDemandsByLabelForResponsibility(shiftsList, respId, isHolidayToday, includeOptional: false);
 
             // پرسنل فعال دارای صلاحیت این نقش
             var qualifiedUsersR = usersList

@@ -1352,7 +1352,8 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
   "requiredTotalCount": 2,
   "holidayRequiredMaleCount": 0,
   "holidayRequiredFemaleCount": 1,
-  "holidayRequiredTotalCount": 1
+  "holidayRequiredTotalCount": 1,
+  "isOptional": false
 }
 ```
 
@@ -1370,7 +1371,8 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
   "requiredTottalCount": 2,
   "holidayRequiredMaleCount": 0,
   "holidayRequiredFemaleCount": 1,
-  "holidayRequiredTottalCount": 1
+  "holidayRequiredTottalCount": 1,
+  "isOptional": false
 }
 ```
 
@@ -1387,6 +1389,8 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
      `requiredMaleCount = 1`, `requiredFemaleCount = 0`, `requiredTotalCount = 3`
 4. **تغییر نیازمندی در روزهای تعطیل (`Holiday*`):**
    - فیلدهای `holidayRequiredMaleCount`، `holidayRequiredFemaleCount` و `holidayRequiredTotalCount` برای شرایط شیفت در روزهای تعطیل یا جمعه‌ها تعریف شده‌اند (اختیاری).
+5. **نقش اختیاری در صورت نبود نیرو (`isOptional`):**
+   - با فعال کردن تیک «اختیاری در صورت نبود نیرو» (`isOptional = true`) روی یک نقش (مانند «مسئول شیفت»)، در روزهایی که نیروی واجد شرایط آن نقش در مرخصی یا عدم دسترسی باشد، الگوریتم ظرفیت کل شیفت را در همان روز به اندازه آن نقش کاهش می‌دهد (مثلاً شیفت با ۵ نفر به‌جای ۶ نفر بسته می‌شود) و در لیست `violations` خروجی یک **هشدار غیربحرانی** (با پیشوند `هشدار (نقش اختیاری)`) نمایش می‌دهد؛ بنابراین UI باید پیام‌های با پیشوند `هشدار (نقش اختیاری)` را به‌عنوان اطلاع‌رسانی/هشدار به کاربر نشان دهد و نه خطای شکست عملیات. همچنین در روزهای عادی که فرد در دسترس است، سیستم با اولویت بالا او را تخصیص می‌دهد.
 
 ### اعتبارسنجی‌های سمت فرانت (Client-Side Validations):
 1. `requiredTotalCount >= (requiredMaleCount + requiredFemaleCount)`: سهمیه کل نمی‌تواند کمتر از جمع سهمیه مشخص‌شده مرد و زن باشد.

@@ -77,6 +77,8 @@ namespace ShiftYar.Application.DTOs.ShiftModel
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
+
+        public bool IsOptional { get; set; }
     }
 
     //public class ShiftDtoGet

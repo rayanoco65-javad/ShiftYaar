@@ -894,5 +894,154 @@ public class ShiftResponsibilityRulesTests
         var morningAssignees = solution.GetShiftAssignments(1, date).Select(a => a.UserId).ToList();
         Assert.Contains(1, morningAssignees);
     }
+
+    [Fact]
+    public void ApplyOptionalResponsibilityPrecheck_ReducesDailyCapacityWhenSoleOptionalRoleHolderIsUnavailable()
+    {
+        var day1 = new DateTime(2026, 10, 10);
+        var day2 = new DateTime(2026, 10, 11); // در این روز مسئول شیفت مرخصی است
+
+        var constraints = new ShiftConstraints
+        {
+            DepartmentId = 1,
+            StartDate = day1,
+            EndDate = day2,
+            StaffingMode = DepartmentStaffingMode.ResponsibilityBased,
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 1,
+                    ShiftLabel = ShiftLabel.Morning,
+                    SpecialtyRequirements = new List<SpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 10, SpecialtyName = "اتاق عمل", RequiredTotalCount = 6 }
+                    },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new()
+                        {
+                            DepartmentResponsibilityId = 201,
+                            SpecialtyId = 10,
+                            ResponsibilityTitle = "مسئول شیفت",
+                            IsOptional = true,
+                            RequiredTotalCount = 1
+                        },
+                        new()
+                        {
+                            DepartmentResponsibilityId = 202,
+                            SpecialtyId = 10,
+                            ResponsibilityTitle = "سیرکولر",
+                            IsDefault = true,
+                            IsOptional = false,
+                            RequiredTotalCount = 5
+                        }
+                    }
+                }
+            },
+            UserConstraints = new List<UserConstraint>
+            {
+                new()
+                {
+                    UserId = 1,
+                    UserName = "تنها مسئول شیفت",
+                    IsActive = true,
+                    SpecialtyId = 10,
+                    AllowedShiftPermissions = UserShiftPermission.Morning,
+                    ResponsibilityIds = new HashSet<int> { 201, 202 },
+                    UnavailableDates = new List<DateTime> { day2 }
+                },
+                new() { UserId = 2, UserName = "پرسنل ۲", IsActive = true, SpecialtyId = 10, AllowedShiftPermissions = UserShiftPermission.Morning },
+                new() { UserId = 3, UserName = "پرسنل ۳", IsActive = true, SpecialtyId = 10, AllowedShiftPermissions = UserShiftPermission.Morning },
+                new() { UserId = 4, UserName = "پرسنل ۴", IsActive = true, SpecialtyId = 10, AllowedShiftPermissions = UserShiftPermission.Morning },
+                new() { UserId = 5, UserName = "پرسنل ۵", IsActive = true, SpecialtyId = 10, AllowedShiftPermissions = UserShiftPermission.Morning },
+                new() { UserId = 6, UserName = "پرسنل ۶", IsActive = true, SpecialtyId = 10, AllowedShiftPermissions = UserShiftPermission.Morning }
+            }
+        };
+
+        ShiftResponsibilityRules.ApplyOptionalResponsibilityPrecheck(constraints);
+
+        var shiftReq = constraints.ShiftRequirements[0];
+        var specReq = shiftReq.SpecialtyRequirements[0];
+        var managerReq = shiftReq.ResponsibilityRequirements[0];
+
+        // روز اول: مسئول شیفت حضور دارد -> ظرفیت ۶ نفر و نیاز مسئول شیفت ۱ نفر
+        Assert.Equal(6, specReq.ForDate(day1, isHoliday: false).RequiredTotalCount);
+        Assert.Equal(1, managerReq.ForDate(day1, isHoliday: false).RequiredTotalCount);
+
+        // روز دوم: مسئول شیفت مرخصی است -> ظرفیت کل ۵ نفر و نیاز مسئول شیفت ۰ نفر
+        Assert.Equal(5, specReq.ForDate(day2, isHoliday: false).RequiredTotalCount);
+        Assert.Equal(0, managerReq.ForDate(day2, isHoliday: false).RequiredTotalCount);
+
+        // هشدار غیربحرانی ثبت شده است
+        Assert.Single(constraints.OptionalResponsibilityWarnings);
+        Assert.Contains("مسئول شیفت", constraints.OptionalResponsibilityWarnings[0]);
+    }
+
+    [Fact]
+    public void OptionalResponsibility_MissingAtRuntime_DoesNotProduceFatalViolation_OnlyOptionalWarning()
+    {
+        var date = new DateTime(2026, 10, 12);
+
+        var constraints = new ShiftConstraints
+        {
+            DepartmentId = 1,
+            StartDate = date,
+            EndDate = date,
+            StaffingMode = DepartmentStaffingMode.ResponsibilityBased,
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 1,
+                    ShiftLabel = ShiftLabel.Morning,
+                    SpecialtyRequirements = new List<SpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 10, RequiredTotalCount = 2 }
+                    },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new()
+                        {
+                            DepartmentResponsibilityId = 201,
+                            SpecialtyId = 10,
+                            ResponsibilityTitle = "مسئول شیفت",
+                            IsOptional = true,
+                            RequiredTotalCount = 1
+                        },
+                        new()
+                        {
+                            DepartmentResponsibilityId = 202,
+                            SpecialtyId = 10,
+                            ResponsibilityTitle = "سیرکولر",
+                            IsDefault = true,
+                            IsOptional = false,
+                            RequiredTotalCount = 1
+                        }
+                    }
+                }
+            },
+            UserConstraints = new List<UserConstraint>
+            {
+                new() { UserId = 1, UserName = "مسئول شیفت", IsActive = true, SpecialtyId = 10, ResponsibilityIds = new HashSet<int> { 201 } },
+                new() { UserId = 2, UserName = "کاربر ۲", IsActive = true, SpecialtyId = 10 },
+                new() { UserId = 3, UserName = "کاربر ۳", IsActive = true, SpecialtyId = 10 }
+            }
+        };
+
+        var solution = new ShiftSolution();
+        // فرض: به دلیل محدودیت‌های دیگر، دو نفر عادی (۲ و ۳) چیده شده‌اند و کاربر ۱ چیده نشده است
+        solution.AddAssignment(2, 1, date, ShiftLabel.Morning);
+        solution.AddAssignment(3, 1, date, ShiftLabel.Morning);
+
+        var violations = ShiftResponsibilityRules.GetViolations(solution, constraints);
+        var optionalWarnings = ShiftResponsibilityRules.GetOptionalWarnings(solution, constraints);
+        var penalty = ShiftResponsibilityRules.CalculateDeficitPenalty(solution, constraints);
+
+        Assert.Empty(violations); // نباید خطای کشنده بدهد
+        Assert.Single(optionalWarnings); // باید هشدار اختیاری بدهد
+        Assert.Contains("هشدار (نقش اختیاری)", optionalWarnings[0]);
+        Assert.True(penalty > 0); // جریمه نرم برای ترغیب الگوریتم در صورت امکان همچنان برقرار است
+    }
 }
 

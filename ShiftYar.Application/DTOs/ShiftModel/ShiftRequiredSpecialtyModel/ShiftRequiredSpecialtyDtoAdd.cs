@@ -33,5 +33,8 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequiredSpecialtyModel
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
+
+        /// <summary>آیا این نقش/تخصص در صورت نبود نیروی واجد شرایط اختیاری است؟</summary>
+        public bool IsOptional { get; set; } = false;
     }
 }

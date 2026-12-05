@@ -301,8 +301,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                             }
                         }
 
-                        // محدودیت تعداد کل / جنسیت — با توجه به تعطیل بودن روز
-                        var day = specialtyReq.ForDay(_constraints.IsHolidayDayIndex(dateIndex));
+                        // محدودیت تعداد کل / جنسیت — با توجه به تعطیل بودن روز و تنظیمات روزانه
+                        var date = _constraints.StartDate.Date.AddDays(dateIndex);
+                        var day = specialtyReq.ForDate(date, _constraints.IsHolidayDayIndex(dateIndex));
                         if (totalAssignments.Count > 0)
                         {
                             model.Add(LinearExpr.Sum(totalAssignments) >= day.RequiredTotalCount);

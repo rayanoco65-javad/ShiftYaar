@@ -151,7 +151,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                 {
                     foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                     {
-                        var day = specialtyReq.ForDay(constraints.IsHoliday(date));
+                        var day = specialtyReq.ForDate(date, constraints.IsHoliday(date));
                         if (day.RequiredTotalCount <= 0)
                         {
                             continue;
@@ -479,7 +479,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
 
             var specialtyReq = shiftReq.SpecialtyRequirements
                 .FirstOrDefault(r => r.SpecialtyId == user.SpecialtyId);
-            var day = specialtyReq?.ForDay(constraints.IsHoliday(required.Date));
+            var day = specialtyReq?.ForDate(required.Date, constraints.IsHoliday(required.Date));
             if (specialtyReq == null || day == null || day.Value.RequiredTotalCount <= 0)
             {
                 return baseMsg + " علت: ظرفیت این شیفت در این تاریخ صفر است.";
@@ -634,7 +634,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         {
             var specialtyReq = shiftReq.SpecialtyRequirements
                 .FirstOrDefault(r => r.SpecialtyId == incoming.SpecialtyId);
-            var day = specialtyReq?.ForDay(constraints.IsHoliday(date));
+            var day = specialtyReq?.ForDate(date, constraints.IsHoliday(date));
             if (specialtyReq == null || day == null || day.Value.RequiredTotalCount <= 0)
             {
                 return;

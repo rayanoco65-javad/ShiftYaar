@@ -84,6 +84,9 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public HardRuleSet HardRules { get; set; } = HardRuleSet.CreateDefault();
         // وزن قوانین اختیاری (قابل تنظیم per-department)
         public SoftRuleWeights SoftWeights { get; set; } = SoftRuleWeights.CreateDefault();
+
+        /// <summary>هشدارهای پیش‌بررسی برای نقش‌های اختیاری که به دلیل عدم دسترسی نیرو در برخی روزها کاهش ظرفیت داشته‌اند.</summary>
+        public List<string> OptionalResponsibilityWarnings { get; set; } = new List<string>();
     }
 
     /// <summary>
@@ -360,6 +363,18 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTotalCount { get; set; }
 
+        /// <summary>تنظیم تعداد روزانه اختصاصی (مثلاً در صورت کاهش ظرفیت نقش اختیاری در یک تاریخ مشخص)</summary>
+        public Dictionary<DateTime, SpecialtyDayCounts> DateOverrides { get; set; } = new Dictionary<DateTime, SpecialtyDayCounts>();
+
+        public SpecialtyDayCounts ForDate(DateTime date, bool isHoliday)
+        {
+            if (DateOverrides.TryGetValue(date.Date, out var overrideCounts))
+            {
+                return overrideCounts;
+            }
+            return ForDay(isHoliday);
+        }
+
         public SpecialtyDayCounts ForDay(bool isHoliday)
         {
             if (!isHoliday)
@@ -398,9 +413,12 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
     public class ResponsibilityRequirement
     {
         public int DepartmentResponsibilityId { get; set; }
+        public int? SpecialtyId { get; set; }
         public string ResponsibilityTitle { get; set; } = string.Empty;
         public bool IsDefault { get; set; }
         public int Priority { get; set; }
+        /// <summary>آیا حضور این نقش در صورت نبود نیروی واجد شرایط اختیاری است؟</summary>
+        public bool IsOptional { get; set; }
 
         public int RequiredMaleCount { get; set; }
         public int RequiredFemaleCount { get; set; }
@@ -409,6 +427,18 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public int? HolidayRequiredMaleCount { get; set; }
         public int? HolidayRequiredFemaleCount { get; set; }
         public int? HolidayRequiredTotalCount { get; set; }
+
+        /// <summary>تنظیم تعداد روزانه اختصاصی پس از پیش‌بررسی نقش‌های اختیاری</summary>
+        public Dictionary<DateTime, ResponsibilityDayCounts> DateOverrides { get; set; } = new Dictionary<DateTime, ResponsibilityDayCounts>();
+
+        public ResponsibilityDayCounts ForDate(DateTime date, bool isHoliday)
+        {
+            if (DateOverrides.TryGetValue(date.Date, out var overrideCounts))
+            {
+                return overrideCounts;
+            }
+            return ForDay(isHoliday);
+        }
 
         public ResponsibilityDayCounts ForDay(bool isHoliday)
         {

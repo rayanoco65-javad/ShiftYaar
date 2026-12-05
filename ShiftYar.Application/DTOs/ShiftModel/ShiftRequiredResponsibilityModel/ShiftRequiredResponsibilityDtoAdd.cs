@@ -26,5 +26,8 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequiredResponsibilityModel
 
         [Range(0, int.MaxValue, ErrorMessage = "تعداد مورد نیاز تعطیل نمی‌تواند منفی باشد")]
         public int? HolidayRequiredTotalCount { get; set; }
+
+        /// <summary>آیا این نقش در صورت نبود نیروی واجد شرایط اختیاری است؟</summary>
+        public bool IsOptional { get; set; } = false;
     }
 }

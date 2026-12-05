@@ -637,8 +637,8 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                 {
                     var shiftRegular = solution.GetShiftAssignments(shiftReq.ShiftId, date).Where(a => !a.IsOnCall).ToList();
                     var shiftOnCall = solution.GetShiftAssignments(shiftReq.ShiftId, date).Where(a => a.IsOnCall).ToList();
-                    var totalRegularReq = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).RequiredTotalCount);
-                    var totalOnCallReq = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).OnCallTotalCount);
+                    var totalRegularReq = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).RequiredTotalCount);
+                    var totalOnCallReq = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).OnCallTotalCount);
 
                     if (shiftRegular.Count > totalRegularReq)
                     {
@@ -651,7 +651,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
 
                     foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                     {
-                        var day = specialtyReq.ForDay(isHoliday);
+                        var day = specialtyReq.ForDate(date, isHoliday);
                         var regularCount = CountSpecialtyAssignments(
                             solution, shiftReq.ShiftId, date, specialtyReq.SpecialtyId, isOnCall: false);
                         var onCallCount = CountSpecialtyAssignments(
@@ -1524,7 +1524,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
 
                     foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                     {
-                        var day = specialtyReq.ForDay(_constraints.IsHoliday(date));
+                        var day = specialtyReq.ForDate(date, _constraints.IsHoliday(date));
                         var regularForSpec = assignments
                             .Where(a => GetUserSpecialty(a.UserId) == specialtyReq.SpecialtyId && !a.IsOnCall)
                             .ToList();
@@ -2127,7 +2127,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             var specialtyReq = shiftReq.SpecialtyRequirements
                 .FirstOrDefault(r => r.SpecialtyId == userSpec)
                 ?? (shiftReq.SpecialtyRequirements.Count == 1 ? shiftReq.SpecialtyRequirements.First() : null);
-            var day = specialtyReq?.ForDay(_constraints.IsHoliday(date));
+            var day = specialtyReq?.ForDate(date, _constraints.IsHoliday(date));
             if (specialtyReq == null || day == null || day.Value.RequiredTotalCount <= 0)
             {
                 return;
@@ -2289,7 +2289,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         private bool SlotHasCoverageDemand(ShiftRequirement shiftReq, DateTime date)
         {
             var holiday = _constraints.IsHoliday(date);
-            return shiftReq.SpecialtyRequirements.Any(s => s.ForDay(holiday).RequiredTotalCount > 0);
+            return shiftReq.SpecialtyRequirements.Any(s => s.ForDate(date, holiday).RequiredTotalCount > 0);
         }
 
         private bool SlotHasRoomForAnotherManager(
@@ -2300,7 +2300,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             var holiday = _constraints.IsHoliday(date);
             foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
             {
-                var needed = specialtyReq.ForDay(holiday).RequiredTotalCount;
+                var needed = specialtyReq.ForDate(date, holiday).RequiredTotalCount;
                 if (needed <= 0)
                 {
                     continue;
@@ -2326,7 +2326,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             bool markSkeleton)
         {
             var specialtyId = shiftReq.SpecialtyRequirements
-                .OrderByDescending(s => s.ForDay(_constraints.IsHoliday(date)).RequiredTotalCount)
+                .OrderByDescending(s => s.ForDate(date, _constraints.IsHoliday(date)).RequiredTotalCount)
                 .Select(s => s.SpecialtyId)
                 .FirstOrDefault();
             if (specialtyId == 0 && shiftReq.SpecialtyRequirements.Count > 0)
@@ -2751,7 +2751,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             }
 
             var specialtyId = shiftReq.SpecialtyRequirements
-                .OrderByDescending(s => s.ForDay(_constraints.IsHoliday(date)).RequiredTotalCount)
+                .OrderByDescending(s => s.ForDate(date, _constraints.IsHoliday(date)).RequiredTotalCount)
                 .Select(s => s.SpecialtyId)
                 .FirstOrDefault();
 
@@ -2955,7 +2955,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         {
             var auditList = new List<string>();
             var specialtyId = shiftReq.SpecialtyRequirements
-                .OrderByDescending(s => s.ForDay(_constraints.IsHoliday(date)).RequiredTotalCount)
+                .OrderByDescending(s => s.ForDate(date, _constraints.IsHoliday(date)).RequiredTotalCount)
                 .Select(s => s.SpecialtyId)
                 .FirstOrDefault();
 
@@ -3350,7 +3350,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         {
             var (requiredTotal, minLevel1) = ShiftManagerRules.GetRequirement(shiftReq);
             var specialtyId = shiftReq.SpecialtyRequirements
-                .OrderByDescending(s => s.ForDay(_constraints.IsHoliday(date)).RequiredTotalCount)
+                .OrderByDescending(s => s.ForDate(date, _constraints.IsHoliday(date)).RequiredTotalCount)
                 .Select(s => s.SpecialtyId)
                 .FirstOrDefault();
 
@@ -4304,7 +4304,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         private bool IsGenderLockedShift(ShiftRequirement shiftReq, DateTime date, int specialtyId)
         {
             var specialtyReq = shiftReq.SpecialtyRequirements.FirstOrDefault(r => r.SpecialtyId == specialtyId);
-            var day = specialtyReq?.ForDay(_constraints.IsHoliday(date));
+            var day = specialtyReq?.ForDate(date, _constraints.IsHoliday(date));
             return day != null &&
                    (day.Value.RequiredMaleCount > 0 || day.Value.RequiredFemaleCount > 0);
         }
@@ -4680,7 +4680,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
 
                 var specialtyReq = shiftReq.SpecialtyRequirements
                     .FirstOrDefault(r => r.SpecialtyId == other.SpecialtyId);
-                var capacity = specialtyReq?.ForDay(_constraints.IsHoliday(date)).RequiredTotalCount ?? 0;
+                var capacity = specialtyReq?.ForDate(date, _constraints.IsHoliday(date)).RequiredTotalCount ?? 0;
                 if (capacity <= 1)
                 {
                     return true;
@@ -5030,7 +5030,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         private void AssignRequiredPersonnel(ShiftSolution solution, List<UserConstraint> eligibleUsers,
             ShiftRequirement shiftReq, DateTime date, SpecialtyRequirement specialtyReq)
         {
-            var day = specialtyReq.ForDay(_constraints.IsHoliday(date));
+            var day = specialtyReq.ForDate(date, _constraints.IsHoliday(date));
             var hasExplicitOnCallGender =
                 day.OnCallMaleCount > 0 || day.OnCallFemaleCount > 0;
             var hasExplicitRegularGender =
@@ -5095,8 +5095,8 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
 
             var isHoliday = _constraints.IsHoliday(date);
             var shiftTarget = isOnCall
-                ? shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).OnCallTotalCount)
-                : shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).RequiredTotalCount);
+                ? shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).OnCallTotalCount)
+                : shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).RequiredTotalCount);
 
             var totalAssignedForShift = solution.GetShiftAssignments(shiftReq.ShiftId, date)
                 .Count(a => a.IsOnCall == isOnCall);
@@ -5145,8 +5145,8 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
         {
             var isHoliday = _constraints.IsHoliday(date);
             var shiftTarget = isOnCall
-                ? shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).OnCallTotalCount)
-                : shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).RequiredTotalCount);
+                ? shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).OnCallTotalCount)
+                : shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).RequiredTotalCount);
 
             var totalAssignedForShift = solution.GetShiftAssignments(shiftReq.ShiftId, date)
                 .Count(a => a.IsOnCall == isOnCall);
@@ -5344,7 +5344,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             var specialtyId = GetUserSpecialty(assignment.UserId);
             var shiftReq = _constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftId == assignment.ShiftId);
             var specialtyReq = shiftReq?.SpecialtyRequirements.FirstOrDefault(s => s.SpecialtyId == specialtyId);
-            var day = specialtyReq?.ForDay(_constraints.IsHoliday(assignment.Date));
+            var day = specialtyReq?.ForDate(assignment.Date, _constraints.IsHoliday(assignment.Date));
             var lockGender = day != null && (
                 (assignment.IsOnCall && (day.Value.OnCallMaleCount > 0 || day.Value.OnCallFemaleCount > 0)) ||
                 (!assignment.IsOnCall && (day.Value.RequiredMaleCount > 0 || day.Value.RequiredFemaleCount > 0)));
@@ -5874,7 +5874,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             SpecialtyRequirement specialtyReq,
             bool isOnCall)
         {
-            var day = specialtyReq.ForDay(_constraints.IsHoliday(date));
+            var day = specialtyReq.ForDate(date, _constraints.IsHoliday(date));
             var current = CountSpecialtyAssignments(solution, shiftReq.ShiftId, date, specialtyReq.SpecialtyId, isOnCall);
             var hasExplicitGender = isOnCall
                 ? day.OnCallMaleCount > 0 || day.OnCallFemaleCount > 0
@@ -5922,7 +5922,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     var isSingleSpecialty = shiftReq.SpecialtyRequirements.Count == 1;
                     foreach (var specialtyReq in shiftReq.SpecialtyRequirements)
                     {
-                        var day = specialtyReq.ForDay(isHoliday);
+                        var day = specialtyReq.ForDate(date, isHoliday);
                         var regular = solution.GetShiftAssignments(shiftReq.ShiftId, date)
                             .Where(a => !a.IsOnCall &&
                                         (GetUserSpecialty(a.UserId) == specialtyReq.SpecialtyId ||
@@ -5947,7 +5947,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
 
                     // مازاد کل شیفت فارغ از تفکیک تخصص
                     var shiftRegular = solution.GetShiftAssignments(shiftReq.ShiftId, date).Where(a => !a.IsOnCall).ToList();
-                    var shiftRegularCap = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).RequiredTotalCount);
+                    var shiftRegularCap = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).RequiredTotalCount);
                     if (shiftRegular.Count > shiftRegularCap)
                     {
                         var excess = shiftRegular.Where(a => !removable.Contains(a))
@@ -5957,7 +5957,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     }
 
                     var shiftOnCall = solution.GetShiftAssignments(shiftReq.ShiftId, date).Where(a => a.IsOnCall).ToList();
-                    var shiftOnCallCap = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDay(isHoliday).OnCallTotalCount);
+                    var shiftOnCallCap = shiftReq.SpecialtyRequirements.Sum(sr => sr.ForDate(date, isHoliday).OnCallTotalCount);
                     if (shiftOnCall.Count > shiftOnCallCap)
                     {
                         var excess = shiftOnCall.Where(a => !removable.Contains(a))
