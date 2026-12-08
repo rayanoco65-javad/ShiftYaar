@@ -111,7 +111,7 @@ public static class ApprovedResponsibilityCapacityValidator
                         ResponsibilityTitle = rs.DepartmentResponsibility?.Title ?? string.Empty,
                         Priority = rs.DepartmentResponsibility?.Priority ?? 0,
                         IsDefault = rs.DepartmentResponsibility?.IsDefault ?? false,
-                        IsOptional = rs.IsOptional,
+                        IsOptional = rs.DepartmentResponsibility?.IsOptional ?? false,
                         RequiredTotalCount = total,
                         RequiredMaleCount = male,
                         RequiredFemaleCount = female
@@ -144,7 +144,7 @@ public static class ApprovedResponsibilityCapacityValidator
                         ResponsibilityTitle = rr.DepartmentResponsibility?.Title ?? string.Empty,
                         Priority = rr.DepartmentResponsibility?.Priority ?? 0,
                         IsDefault = rr.DepartmentResponsibility?.IsDefault ?? false,
-                        IsOptional = rr.IsOptional,
+                        IsOptional = rr.DepartmentResponsibility?.IsOptional ?? false,
                         RequiredTotalCount = total,
                         RequiredMaleCount = male,
                         RequiredFemaleCount = female

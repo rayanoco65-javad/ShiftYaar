@@ -49,6 +49,12 @@ namespace ShiftYar.Domain.Entities.DepartmentModel
         /// </summary>
         public int? Priority { get; set; }
 
+        /// <summary>
+        /// آیا حضور این مسئولیت در صورت نبود نیروی واجد شرایط اختیاری است؟
+        /// در صورت true بودن، در روزهایی که نیروی واجد شرایط حضور ندارد، شیفت با ظرفیت کمتر (بدون این نقش) بسته می‌شود.
+        /// </summary>
+        public bool IsOptional { get; set; } = false;
+
         public bool? IsActive { get; set; }
 
         public ICollection<UserDepartmentResponsibility>? UserResponsibilities { get; set; }

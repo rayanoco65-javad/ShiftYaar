@@ -233,7 +233,7 @@
 
 ### مدیریت نقش‌های بخش و ماتریس پرسنل (DepartmentResponsibility)
 
-- ایجاد نقش جدید: `POST /api/DepartmentResponsibility`
+- ایجاد نقش جدید: `POST /api/DepartmentResponsibility` (پشتیبانی از `isDefault`، `priority` و `isOptional` برای نقش‌هایی که در صورت نبود نیروی واجد شرایط اختیاری هستند)
 - ایجاد سریع ۵ نقش استاندارد اتاق عمل (سیرکولر، اسکراب ۱، اسکراب ۲، اد، وینیست):  
   `POST /api/DepartmentResponsibility/seed-operating-room/{departmentId}`
 - دریافت لیست نقش‌های بخش: `GET /api/DepartmentResponsibility/by-department/{departmentId}`
@@ -242,9 +242,9 @@
 
 ### تنظیم نیازمندی شیفت بر اساس نقش (ShiftRequiredResponsibility)
 
-- ثبت نیازمندی نقش برای شیفت (پشتیبانی از تفکیک زن/مرد، کل، روزهای تعطیل و فیلد `isOptional` برای نقش‌های اختیاری در صورت نبود نیروی واجد شرایط):  
+- ثبت نیازمندی نقش برای شیفت (پشتیبانی از تفکیک زن/مرد، کل و روزهای تعطیل):  
   `POST /api/ShiftRequiredResponsibility`  
-  *(نکته: رکوردهای ثبت‌شده به صورت خودکار و مستقیم در جدول مرجع `ShiftRequiredSpecialties` ذخیره می‌شوند و مجموع ظرفیت این نقش‌ها ظرفیت رسمی شیفت را تشکیل می‌دهد. برای نقش‌هایی که `isOptional = true` دارند، در روزهای نبود نیروی واجد شرایط، ظرفیت همان روز به‌صورت خودکار کاهش می‌یابد و به‌جای خطای توقف، هشدار غیربحرانی ثبت می‌شود).*
+  *(نکته: رکوردهای ثبت‌شده به صورت خودکار و مستقیم در جدول مرجع `ShiftRequiredSpecialties` ذخیره می‌شوند و مجموع ظرفیت این نقش‌ها ظرفیت رسمی شیفت را تشکیل می‌دهد. برای نقش‌هایی که در `DepartmentResponsibility` با `isOptional = true` تعریف شده‌اند، در روزهای نبود نیروی واجد شرایط، ظرفیت همان روز به‌صورت خودکار کاهش می‌یابد و به‌جای خطای توقف، هشدار غیربحرانی ثبت می‌شود).*
 - دریافت نیازمندی‌های نقش یک شیفت:  
   `GET /api/ShiftRequiredResponsibility/by-shift/{shiftId}`
 

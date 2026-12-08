@@ -44,12 +44,6 @@ namespace ShiftYar.Domain.Entities.ShiftModel
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
 
-        /// <summary>
-        /// آیا حضور این مسئولیت/تخصص در صورت نبود نیروی واجد شرایط اختیاری است؟
-        /// در صورت true بودن، در روزهایی که نیروی واجد شرایط حضور ندارد، شیفت با ظرفیت کمتر بسته می‌شود.
-        /// </summary>
-        public bool IsOptional { get; set; } = false;
-
         public ShiftRequiredSpecialty()
         {
             this.Id = null;

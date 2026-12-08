@@ -20,6 +20,11 @@ namespace ShiftYar.Application.DTOs.DepartmentModel.DepartmentResponsibilityMode
 
         public int? Priority { get; set; }
 
+        /// <summary>
+        /// آیا حضور این مسئولیت در صورت نبود نیروی واجد شرایط اختیاری است؟
+        /// </summary>
+        public bool? IsOptional { get; set; }
+
         public bool? IsActive { get; set; }
     }
 }

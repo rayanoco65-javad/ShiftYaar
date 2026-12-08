@@ -10,6 +10,7 @@ namespace ShiftYar.Application.DTOs.DepartmentModel.DepartmentResponsibilityMode
         public string? Description { get; set; }
         public bool? IsDefault { get; set; }
         public int? Priority { get; set; }
+        public bool IsOptional { get; set; }
         public bool? IsActive { get; set; }
         public int AssignedStaffCount { get; set; }
     }

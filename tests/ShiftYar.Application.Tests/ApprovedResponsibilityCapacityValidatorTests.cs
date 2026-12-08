@@ -575,7 +575,7 @@ public class ApprovedResponsibilityCapacityValidatorTests
     [Fact]
     public void ValidateDailyLeaveCapacity_WhenSoleHolderOfOptionalRoleRequestsLeave_AllowsLeave()
     {
-        var respManager = new DepartmentResponsibility { Id = 201, Title = "مسئول شیفت", IsDefault = false };
+        var respManager = new DepartmentResponsibility { Id = 201, Title = "مسئول شیفت", IsDefault = false, IsOptional = true };
         var respCirc = new DepartmentResponsibility { Id = 202, Title = "سیرکولر", IsDefault = true };
 
         var shifts = new List<Shift>
@@ -585,8 +585,8 @@ public class ApprovedResponsibilityCapacityValidatorTests
                 Label = ShiftLabel.Morning,
                 RequiredResponsibilities = new List<ShiftRequiredResponsibility>
                 {
-                    new() { DepartmentResponsibilityId = 201, DepartmentResponsibility = respManager, RequiredTotalCount = 1, IsOptional = true },
-                    new() { DepartmentResponsibilityId = 202, DepartmentResponsibility = respCirc, RequiredTotalCount = 5, IsOptional = false }
+                    new() { DepartmentResponsibilityId = 201, DepartmentResponsibility = respManager, RequiredTotalCount = 1 },
+                    new() { DepartmentResponsibilityId = 202, DepartmentResponsibility = respCirc, RequiredTotalCount = 5 }
                 }
             }
         };

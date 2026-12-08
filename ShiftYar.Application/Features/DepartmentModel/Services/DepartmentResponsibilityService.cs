@@ -110,6 +110,7 @@ namespace ShiftYar.Application.Features.DepartmentModel.Services
             entity.SpecialtyId = dto.SpecialtyId;
             entity.IsDefault = dto.IsDefault ?? entity.IsDefault;
             entity.Priority = dto.Priority ?? entity.Priority;
+            if (dto.IsOptional.HasValue) entity.IsOptional = dto.IsOptional.Value;
             if (dto.IsActive.HasValue) entity.IsActive = dto.IsActive.Value;
 
             entity.UpdateDate = DateTime.Now;

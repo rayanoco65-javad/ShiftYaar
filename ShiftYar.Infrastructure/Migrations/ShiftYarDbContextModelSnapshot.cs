@@ -158,6 +158,9 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<bool?>("IsDefault")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsOptional")
+                        .HasColumnType("bit");
+
                     b.Property<int?>("Priority")
                         .HasColumnType("int");
 
@@ -1021,9 +1024,6 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<int?>("HolidayRequiredTotalCount")
                         .HasColumnType("int");
 
-                    b.Property<bool>("IsOptional")
-                        .HasColumnType("bit");
-
                     b.Property<int?>("RequiredFemaleCount")
                         .HasColumnType("int");
 
@@ -1084,9 +1084,6 @@ namespace ShiftYar.Infrastructure.Migrations
 
                     b.Property<int?>("HolidayRequiredTottalCount")
                         .HasColumnType("int");
-
-                    b.Property<bool>("IsOptional")
-                        .HasColumnType("bit");
 
                     b.Property<int?>("OnCallFemaleCount")
                         .HasColumnType("int");
