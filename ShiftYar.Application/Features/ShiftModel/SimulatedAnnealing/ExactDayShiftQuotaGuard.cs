@@ -327,20 +327,10 @@ public static class ExactDayShiftQuotaGuard
             }
 
             var total = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
-            SaShiftAssignment? userNonHoliday = null;
-            if (targetTotal.HasValue && total >= targetTotal.Value)
+            var userNonHoliday = TryFindRemovableNonHoliday(solution, constraints, user, label, targetTotal, total);
+            if (targetTotal.HasValue && total >= targetTotal.Value && userNonHoliday == null)
             {
-                userNonHoliday = solution.GetUserAllAssignments(user.UserId)
-                    .Where(a => a.ShiftLabel == label &&
-                                !a.IsOnCall &&
-                                !constraints.IsHoliday(a.Date) &&
-                                !IsProtected(solution, constraints, user, a))
-                    .OrderByDescending(a => a.Date)
-                    .FirstOrDefault();
-                if (userNonHoliday == null)
-                {
-                    continue;
-                }
+                continue;
             }
 
             if (!solution.RemoveAssignment(chosen.Donor!.UserId, shiftReq.ShiftId, date))
@@ -361,6 +351,154 @@ public static class ExactDayShiftQuotaGuard
             solution.AddAssignment(user.UserId, shiftReq.ShiftId, date, label, isOnCall: false);
             needed--;
         }
+
+        if (needed > 0)
+        {
+            TryTwoStepSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed);
+        }
+    }
+
+    private static void TryTwoStepSwapHoliday(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        ShiftRequirement shiftReq,
+        ShiftLabel label,
+        int? targetTotal,
+        ref int needed)
+    {
+        var holidays = EnumerateDates(constraints).Where(constraints.IsHoliday).ToList();
+        foreach (var date1 in holidays)
+        {
+            if (needed <= 0)
+            {
+                break;
+            }
+
+            if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date1) ||
+                !CanPlace(solution, constraints, user, shiftReq, label, date1))
+            {
+                continue;
+            }
+
+            var bridges = solution.GetShiftAssignments(shiftReq.ShiftId, date1)
+                .Where(a => !a.IsOnCall && a.UserId != user.UserId)
+                .Select(a => new
+                {
+                    Assignment = a,
+                    Bridge = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)
+                })
+                .Where(x => x.Bridge != null &&
+                            x.Bridge.SpecialtyId == user.SpecialtyId &&
+                            !IsProtected(solution, constraints, x.Bridge, x.Assignment))
+                .ToList();
+
+            foreach (var b in bridges)
+            {
+                if (needed <= 0)
+                {
+                    break;
+                }
+
+                var bridge = b.Bridge!;
+                var total = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
+                var userNonHoliday = TryFindRemovableNonHoliday(solution, constraints, user, label, targetTotal, total);
+                if (targetTotal.HasValue && total >= targetTotal.Value && userNonHoliday == null)
+                {
+                    continue;
+                }
+
+                var swapped = false;
+                foreach (var date2 in holidays)
+                {
+                    if (date2 == date1 ||
+                        solution.HasAssignment(bridge.UserId, shiftReq.ShiftId, date2) ||
+                        !CanPlace(solution, constraints, bridge, shiftReq, label, date2))
+                    {
+                        continue;
+                    }
+
+                    var donorMatch = solution.GetShiftAssignments(shiftReq.ShiftId, date2)
+                        .Where(a => !a.IsOnCall && a.UserId != user.UserId && a.UserId != bridge.UserId)
+                        .Select(a => new
+                        {
+                            Assignment = a,
+                            Donor = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)
+                        })
+                        .Where(x => x.Donor != null &&
+                                    x.Donor.SpecialtyId == user.SpecialtyId &&
+                                    !IsProtected(solution, constraints, x.Donor, x.Assignment))
+                        .Select(x =>
+                        {
+                            var donorHoliday = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, x.Donor!.UserId, label);
+                            var donorHolidayMin = GetHolidayExact(x.Donor, label) ?? 0;
+                            return new { x.Assignment, x.Donor, Surplus = donorHoliday - donorHolidayMin };
+                        })
+                        .Where(x => x.Surplus > 0)
+                        .OrderByDescending(x => x.Surplus)
+                        .FirstOrDefault();
+
+                    if (donorMatch == null)
+                    {
+                        continue;
+                    }
+
+                    if (!solution.RemoveAssignment(bridge.UserId, shiftReq.ShiftId, date1))
+                    {
+                        continue;
+                    }
+
+                    if (!solution.RemoveAssignment(donorMatch.Donor!.UserId, shiftReq.ShiftId, date2))
+                    {
+                        solution.AddAssignment(bridge.UserId, shiftReq.ShiftId, date1, label, isOnCall: false);
+                        continue;
+                    }
+
+                    if (userNonHoliday != null)
+                    {
+                        solution.RemoveAssignment(user.UserId, userNonHoliday.ShiftId, userNonHoliday.Date);
+                        if (!solution.HasAssignment(donorMatch.Donor.UserId, userNonHoliday.ShiftId, userNonHoliday.Date) &&
+                            CanPlace(solution, constraints, donorMatch.Donor, shiftReq, label, userNonHoliday.Date))
+                        {
+                            solution.AddAssignment(donorMatch.Donor.UserId, userNonHoliday.ShiftId, userNonHoliday.Date, label, isOnCall: false);
+                        }
+                    }
+
+                    solution.AddAssignment(user.UserId, shiftReq.ShiftId, date1, label, isOnCall: false);
+                    solution.AddAssignment(bridge.UserId, shiftReq.ShiftId, date2, label, isOnCall: false);
+                    needed--;
+                    swapped = true;
+                    break;
+                }
+
+                if (swapped)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private static SaShiftAssignment? TryFindRemovableNonHoliday(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        ShiftLabel label,
+        int? targetTotal,
+        int currentTotal)
+    {
+        if (!targetTotal.HasValue || currentTotal < targetTotal.Value)
+        {
+            return null;
+        }
+
+        return solution.GetUserAllAssignments(user.UserId)
+            .Where(a => a.ShiftLabel == label &&
+                        !a.IsOnCall &&
+                        !constraints.IsHoliday(a.Date) &&
+                        !IsProtected(solution, constraints, user, a))
+            .OrderByDescending(a => a.Date)
+            .FirstOrDefault();
     }
 
     private static void TrimExcessWithoutFallback(
