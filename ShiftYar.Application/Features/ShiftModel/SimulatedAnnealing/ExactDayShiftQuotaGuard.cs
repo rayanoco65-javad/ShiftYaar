@@ -162,7 +162,17 @@ public static class ExactDayShiftQuotaGuard
             if (holidayNeed > 0)
             {
                 var room = targetTotal.HasValue ? Math.Max(0, targetTotal.Value - total) : holidayNeed;
-                TryFill(solution, constraints, user, shiftReq, label, Math.Min(holidayNeed, room), holidayOnly: true);
+                if (room > 0)
+                {
+                    TryFill(solution, constraints, user, shiftReq, label, Math.Min(holidayNeed, room), holidayOnly: true);
+                }
+
+                holidayCount = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, label);
+                holidayNeed = targetHoliday.Value - holidayCount;
+                if (holidayNeed > 0)
+                {
+                    TrySwapHoliday(solution, constraints, user, shiftReq, label, holidayNeed);
+                }
             }
         }
 
@@ -244,6 +254,112 @@ public static class ExactDayShiftQuotaGuard
             {
                 break;
             }
+        }
+    }
+
+    private static void TrySwapHoliday(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        ShiftRequirement shiftReq,
+        ShiftLabel label,
+        int needed)
+    {
+        if (needed <= 0)
+        {
+            return;
+        }
+
+        var specialtyReq = shiftReq.SpecialtyRequirements.FirstOrDefault(s => s.SpecialtyId == user.SpecialtyId);
+        if (specialtyReq == null)
+        {
+            return;
+        }
+
+        var targetTotal = GetExactTotal(user, label);
+        foreach (var date in EnumerateDates(constraints).Where(constraints.IsHoliday))
+        {
+            if (needed <= 0)
+            {
+                break;
+            }
+
+            if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date))
+            {
+                continue;
+            }
+
+            if (!CanPlace(solution, constraints, user, shiftReq, label, date))
+            {
+                continue;
+            }
+
+            var day = specialtyReq.ForDate(date, isHoliday: true);
+            if (day.RequiredTotalCount <= 0)
+            {
+                continue;
+            }
+
+            var candidates = solution.GetShiftAssignments(shiftReq.ShiftId, date)
+                .Where(a => !a.IsOnCall && a.UserId != user.UserId)
+                .Select(a => new
+                {
+                    Assignment = a,
+                    Donor = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)
+                })
+                .Where(x => x.Donor != null &&
+                            x.Donor.SpecialtyId == user.SpecialtyId &&
+                            !IsProtected(solution, constraints, x.Donor, x.Assignment))
+                .Select(x =>
+                {
+                    var donorHoliday = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, x.Donor!.UserId, label);
+                    var donorHolidayMin = GetHolidayExact(x.Donor, label) ?? 0;
+                    return new { x.Assignment, x.Donor, Surplus = donorHoliday - donorHolidayMin };
+                })
+                .Where(x => x.Surplus > 0)
+                .OrderByDescending(x => x.Surplus)
+                .ToList();
+
+            var chosen = candidates.FirstOrDefault();
+            if (chosen == null)
+            {
+                continue;
+            }
+
+            var total = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
+            SaShiftAssignment? userNonHoliday = null;
+            if (targetTotal.HasValue && total >= targetTotal.Value)
+            {
+                userNonHoliday = solution.GetUserAllAssignments(user.UserId)
+                    .Where(a => a.ShiftLabel == label &&
+                                !a.IsOnCall &&
+                                !constraints.IsHoliday(a.Date) &&
+                                !IsProtected(solution, constraints, user, a))
+                    .OrderByDescending(a => a.Date)
+                    .FirstOrDefault();
+                if (userNonHoliday == null)
+                {
+                    continue;
+                }
+            }
+
+            if (!solution.RemoveAssignment(chosen.Donor!.UserId, shiftReq.ShiftId, date))
+            {
+                continue;
+            }
+
+            if (userNonHoliday != null)
+            {
+                solution.RemoveAssignment(user.UserId, userNonHoliday.ShiftId, userNonHoliday.Date);
+                if (!solution.HasAssignment(chosen.Donor.UserId, userNonHoliday.ShiftId, userNonHoliday.Date) &&
+                    CanPlace(solution, constraints, chosen.Donor, shiftReq, label, userNonHoliday.Date))
+                {
+                    solution.AddAssignment(chosen.Donor.UserId, userNonHoliday.ShiftId, userNonHoliday.Date, label, isOnCall: false);
+                }
+            }
+
+            solution.AddAssignment(user.UserId, shiftReq.ShiftId, date, label, isOnCall: false);
+            needed--;
         }
     }
 
