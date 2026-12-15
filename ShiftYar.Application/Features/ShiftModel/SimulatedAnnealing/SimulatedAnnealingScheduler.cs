@@ -1906,6 +1906,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             RepairManagerMix(solution);
             RefreshManagerSkeletonFlags(solution);
             AdjacentShiftRestGuard.StripForbiddenAdjacencies(solution, _constraints);
+            ExactDayShiftQuotaGuard.EnforceAll(solution, _constraints);
 
             if (HasUnmetManagerMix(solution))
             {
