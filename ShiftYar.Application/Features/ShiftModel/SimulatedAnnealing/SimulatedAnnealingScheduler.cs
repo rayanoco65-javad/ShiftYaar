@@ -1227,6 +1227,26 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                         penalty += (count - user.ExactHolidayShiftCount.Value) * 150.0;
                     }
                 }
+
+                if (user.ExactHolidayMorningShiftCount.HasValue && user.ExactHolidayMorningShiftCount.Value > 0)
+                {
+                    var morningHolidayCount = DayShiftQuotaEligibility.CountHolidayLabel(
+                        solution, _constraints, user.UserId, ShiftLabel.Morning);
+                    if (morningHolidayCount < user.ExactHolidayMorningShiftCount.Value)
+                    {
+                        penalty += (user.ExactHolidayMorningShiftCount.Value - morningHolidayCount) * 800.0;
+                    }
+                }
+
+                if (user.ExactHolidayEveningShiftCount.HasValue && user.ExactHolidayEveningShiftCount.Value > 0)
+                {
+                    var eveningHolidayCount = DayShiftQuotaEligibility.CountHolidayLabel(
+                        solution, _constraints, user.UserId, ShiftLabel.Evening);
+                    if (eveningHolidayCount < user.ExactHolidayEveningShiftCount.Value)
+                    {
+                        penalty += (user.ExactHolidayEveningShiftCount.Value - eveningHolidayCount) * 800.0;
+                    }
+                }
             }
             return penalty;
         }
