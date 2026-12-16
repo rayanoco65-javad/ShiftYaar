@@ -67,8 +67,9 @@ public static class ExactDayShiftQuotaGuard
                 var holidayCount = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, label);
                 if (holidayCount < holidayExact.Value)
                 {
+                    var diag = DiagnoseHolidayBlockers(solution, constraints, user, label);
                     violations.Add(
-                        $"User {user.UserId} minimum holiday {label} quota not met ({holidayCount}/{holidayExact.Value}).");
+                        $"User {user.UserId} minimum holiday {label} quota not met ({holidayCount}/{holidayExact.Value}). [{diag}]");
                 }
             }
         }
@@ -758,6 +759,72 @@ public static class ExactDayShiftQuotaGuard
 
     private static int? GetHolidayExact(UserConstraint user, ShiftLabel label) =>
         label == ShiftLabel.Morning ? user.ExactHolidayMorningShiftCount : user.ExactHolidayEveningShiftCount;
+
+    private static string DiagnoseHolidayBlockers(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        ShiftLabel label)
+    {
+        var shiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftLabel == label);
+        if (shiftReq == null) return "NoShiftReq";
+
+        var parts = new List<string>();
+        foreach (var date in EnumerateDates(constraints).Where(constraints.IsHoliday))
+        {
+            string reason;
+            if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date))
+            {
+                reason = "HasShift";
+            }
+            else if (HolidayQuotaRules.IsHolidayShiftForbidden(user, constraints, date, label, shiftReq.ShiftId))
+            {
+                reason = "Forbidden";
+            }
+            else if (!ShiftEligibilityResolver.MayTakeLabelOnDate(user, label, date))
+            {
+                reason = "Ineligible";
+            }
+            else if (user.UnavailableDates.Any(d => d.Date == date.Date) ||
+                     user.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == label))
+            {
+                reason = "Unavailable";
+            }
+            else if (!CanPlace(solution, constraints, user, shiftReq, label, date, ignoreMaxConsecutive: true))
+            {
+                var existing = solution.GetUserAssignments(user.UserId, date).Select(a => a.ShiftLabel).ToList();
+                if (AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(user.UserId), date, label, constraints))
+                    reason = "AdjRest";
+                else if (existing.Count > 0)
+                    reason = $"MaxPerDay({string.Join("+", existing)})";
+                else
+                    reason = "Eligibility";
+            }
+            else if (MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date))
+            {
+                reason = "MaxConsec";
+            }
+            else
+            {
+                var donors = solution.GetShiftAssignments(shiftReq.ShiftId, date)
+                    .Where(a => !a.IsOnCall && a.UserId != user.UserId)
+                    .Select(a =>
+                    {
+                        var d = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId);
+                        if (d == null) return $"U{a.UserId}:Null";
+                        var prot = IsProtected(solution, constraints, d, a);
+                        var dHol = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, d.UserId, label);
+                        var dMin = GetHolidayExact(d, label) ?? 0;
+                        return $"U{d.UserId}(S={dHol - dMin},Prot={prot},Skel={a.IsSkeleton},Lock={solution.IsLockedSkeleton(a.UserId, a.ShiftId, a.Date)})";
+                    });
+                reason = "CanPlaceOK|Donors=" + string.Join(",", donors);
+            }
+
+            parts.Add($"{date:MM-dd}:{reason}");
+        }
+
+        return string.Join("; ", parts);
+    }
 
     private static IEnumerable<DateTime> EnumerateDates(ShiftConstraints constraints) =>
         Enumerable.Range(0, (constraints.EndDate.Date - constraints.StartDate.Date).Days + 1)
