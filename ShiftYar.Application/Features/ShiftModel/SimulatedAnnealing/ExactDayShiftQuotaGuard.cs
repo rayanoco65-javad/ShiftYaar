@@ -562,11 +562,26 @@ public static class ExactDayShiftQuotaGuard
             return null;
         }
 
-        return solution.GetUserAllAssignments(user.UserId)
+        var nonHoliday = solution.GetUserAllAssignments(user.UserId)
             .Where(a => a.ShiftLabel == label &&
                         !a.IsOnCall &&
                         !constraints.IsHoliday(a.Date) &&
                         !IsProtected(solution, constraints, user, a))
+            .OrderByDescending(a => a.Date)
+            .FirstOrDefault();
+
+        if (nonHoliday != null)
+        {
+            return nonHoliday;
+        }
+
+        return solution.GetUserAllAssignments(user.UserId)
+            .Where(a => a.ShiftLabel == label &&
+                        !a.IsOnCall &&
+                        !constraints.IsHoliday(a.Date) &&
+                        !solution.IsLockedSkeleton(a.UserId, a.ShiftId, a.Date) &&
+                        !ApprovedRequestGuard.IsApprovedRequiredSlot(user, a.Date, a.ShiftLabel, a.ShiftId) &&
+                        !IsCoupledAssignment(solution, user, a))
             .OrderByDescending(a => a.Date)
             .FirstOrDefault();
     }
@@ -781,9 +796,12 @@ public static class ExactDayShiftQuotaGuard
                         var prot = IsProtected(solution, constraints, d, a);
                         var dHol = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, d.UserId, label);
                         var dMin = GetHolidayExact(d, label) ?? 0;
-                        return $"U{d.UserId}(S={dHol - dMin},Prot={prot},Skel={a.IsSkeleton},Lock={solution.IsLockedSkeleton(a.UserId, a.ShiftId, a.Date)})";
+                        return $"U{d.UserId}(S={dHol - dMin},Sp={d.SpecialtyId}/{user.SpecialtyId},Prot={prot},Skel={a.IsSkeleton},Lock={solution.IsLockedSkeleton(a.UserId, a.ShiftId, a.Date)})";
                     });
-                reason = "CanPlaceOK|Donors=" + string.Join(",", donors);
+                var tot = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
+                var tgt = GetExactTotal(user, label);
+                var nonHol = TryFindRemovableNonHoliday(solution, constraints, user, label, tgt, tot) != null;
+                reason = $"CanPlaceOK(T={tot}/{tgt},NH={nonHol})|Donors=" + string.Join(",", donors);
             }
 
             parts.Add($"{date:MM-dd}:{reason}");
