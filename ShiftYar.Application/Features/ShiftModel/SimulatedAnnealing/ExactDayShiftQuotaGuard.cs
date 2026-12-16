@@ -67,9 +67,8 @@ public static class ExactDayShiftQuotaGuard
                 var holidayCount = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, label);
                 if (holidayCount < holidayExact.Value)
                 {
-                    var diag = DiagnoseHolidayBlockers(solution, constraints, user, label);
                     violations.Add(
-                        $"User {user.UserId} minimum holiday {label} quota not met ({holidayCount}/{holidayExact.Value}). [{diag}]");
+                        $"User {user.UserId} minimum holiday {label} quota not met ({holidayCount}/{holidayExact.Value}).");
                 }
             }
         }

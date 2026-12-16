@@ -1185,6 +1185,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
 
                     EnsureApprovedRequestsOrThrow(scheduler, candidateSolution, constraints);
                     EnsureExactNightQuotasOrThrow(scheduler, candidateSolution);
+                    if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+                    {
+                        ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                        scheduler.RefreshSolutionViolations(candidateSolution);
+                    }
                     EnsureExactDayShiftQuotasOrThrow(scheduler, candidateSolution);
                     EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
                     EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);
@@ -3959,6 +3964,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
 
             EnsureApprovedRequestsOrThrow(scheduler, solution, constraints);
             EnsureExactNightQuotasOrThrow(scheduler, solution);
+            if (!scheduler.AreExactDayShiftQuotasSatisfied(solution, out _))
+            {
+                ExactDayShiftQuotaGuard.EnforceAll(solution, constraints);
+                scheduler.RefreshSolutionViolations(solution);
+            }
             EnsureExactDayShiftQuotasOrThrow(scheduler, solution);
             EnsureHardDailyRulesOrThrow(solution, constraints);
             EnsureMaxConsecutiveWorkdaysOrThrow(solution, constraints);
@@ -4119,6 +4129,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
 
                     EnsureApprovedRequestsOrThrow(scheduler, candidateSolution, constraints);
                     EnsureExactNightQuotasOrThrow(scheduler, candidateSolution);
+                    if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+                    {
+                        ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                        scheduler.RefreshSolutionViolations(candidateSolution);
+                    }
                     EnsureExactDayShiftQuotasOrThrow(scheduler, candidateSolution);
                     EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
                     EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);
