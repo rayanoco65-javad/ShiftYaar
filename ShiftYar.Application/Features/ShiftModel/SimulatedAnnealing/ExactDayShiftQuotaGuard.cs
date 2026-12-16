@@ -549,7 +549,11 @@ public static class ExactDayShiftQuotaGuard
             return false;
         }
 
-        if (user.ExactHolidayShiftCount.HasValue && constraints.IsHoliday(date))
+        var holidayExact = GetHolidayExact(user, label);
+        var needsHolidayLabel = holidayExact.HasValue &&
+            DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, label) < holidayExact.Value;
+
+        if (!needsHolidayLabel && user.ExactHolidayShiftCount.HasValue && constraints.IsHoliday(date))
         {
             var total = HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, user.UserId);
             var fallback = label == ShiftLabel.Morning ? user.MorningHolidayFallbackParticipation : user.EveningHolidayFallbackParticipation;
