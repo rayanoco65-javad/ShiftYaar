@@ -1994,6 +1994,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             if (ShiftResponsibilityRules.IsApplicable(_constraints))
             {
                 ShiftResponsibilityRules.RepairResponsibilityDeficits(solution, _constraints);
+                ExactDayShiftQuotaGuard.EnforceAll(solution, _constraints);
                 ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(solution, _constraints);
             }
             solution.Score = CalculateSolutionScore(solution);

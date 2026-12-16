@@ -355,12 +355,17 @@ public static class ExactDayShiftQuotaGuard
 
         if (needed > 0)
         {
-            TryTwoStepSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed);
+            TryTwoStepSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed, withConsecutiveRelief: false);
         }
 
         if (needed > 0)
         {
             TrySwapHolidayWithConsecutiveRelief(solution, constraints, user, shiftReq, label, targetTotal, ref needed);
+        }
+
+        if (needed > 0)
+        {
+            TryTwoStepSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed, withConsecutiveRelief: true);
         }
     }
 
@@ -371,7 +376,8 @@ public static class ExactDayShiftQuotaGuard
         ShiftRequirement shiftReq,
         ShiftLabel label,
         int? targetTotal,
-        ref int needed)
+        ref int needed,
+        bool withConsecutiveRelief)
     {
         var holidays = EnumerateDates(constraints).Where(constraints.IsHoliday).ToList();
         foreach (var date1 in holidays)
@@ -382,9 +388,19 @@ public static class ExactDayShiftQuotaGuard
             }
 
             if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date1) ||
-                !CanPlace(solution, constraints, user, shiftReq, label, date1))
+                !CanPlace(solution, constraints, user, shiftReq, label, date1, ignoreMaxConsecutive: withConsecutiveRelief))
             {
                 continue;
+            }
+
+            SaShiftAssignment? relief = null;
+            if (withConsecutiveRelief && MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date1))
+            {
+                relief = FindConsecutiveReliefShift(solution, constraints, user, label, date1);
+                if (relief == null)
+                {
+                    continue;
+                }
             }
 
             var bridges = solution.GetShiftAssignments(shiftReq.ShiftId, date1)
@@ -408,7 +424,9 @@ public static class ExactDayShiftQuotaGuard
 
                 var bridge = b.Bridge!;
                 var total = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
-                var userNonHoliday = TryFindRemovableNonHoliday(solution, constraints, user, label, targetTotal, total);
+                var userNonHoliday = relief != null && relief.ShiftLabel == label
+                    ? relief
+                    : TryFindRemovableNonHoliday(solution, constraints, user, label, targetTotal, total);
                 if (targetTotal.HasValue && total >= targetTotal.Value && userNonHoliday == null)
                 {
                     continue;
@@ -458,6 +476,11 @@ public static class ExactDayShiftQuotaGuard
                     {
                         solution.AddAssignment(bridge.UserId, shiftReq.ShiftId, date1, label, isOnCall: false);
                         continue;
+                    }
+
+                    if (relief != null && (userNonHoliday == null || relief.Date != userNonHoliday.Date || relief.ShiftId != userNonHoliday.ShiftId))
+                    {
+                        solution.RemoveAssignment(user.UserId, relief.ShiftId, relief.Date);
                     }
 
                     if (userNonHoliday != null)
@@ -538,28 +561,7 @@ public static class ExactDayShiftQuotaGuard
             }
 
             // Find an unprotected non-holiday shift of `user` near `date` whose removal clears the consecutive-workday block
-            var nearNonHolidays = solution.GetUserAllAssignments(user.UserId)
-                .Where(a => !a.IsOnCall &&
-                            !constraints.IsHoliday(a.Date) &&
-                            !IsProtected(solution, constraints, user, a) &&
-                            Math.Abs((a.Date.Date - date.Date).Days) <= Math.Max(1, user.MaxConsecutiveShifts))
-                .OrderByDescending(a => a.ShiftLabel == label ? 1 : 0)
-                .ThenBy(a => Math.Abs((a.Date.Date - date.Date).Days))
-                .ToList();
-
-            SaShiftAssignment? relief = null;
-            foreach (var candidate in nearNonHolidays)
-            {
-                solution.RemoveAssignment(user.UserId, candidate.ShiftId, candidate.Date);
-                var ok = !MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date);
-                solution.AddAssignment(user.UserId, candidate.ShiftId, candidate.Date, candidate.ShiftLabel, candidate.IsOnCall);
-                if (ok)
-                {
-                    relief = candidate;
-                    break;
-                }
-            }
-
+            var relief = FindConsecutiveReliefShift(solution, constraints, user, label, date);
             if (relief == null)
             {
                 continue;
@@ -581,6 +583,36 @@ public static class ExactDayShiftQuotaGuard
             solution.AddAssignment(user.UserId, shiftReq.ShiftId, date, label, isOnCall: false);
             needed--;
         }
+    }
+
+    private static SaShiftAssignment? FindConsecutiveReliefShift(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        ShiftLabel label,
+        DateTime date)
+    {
+        var nearNonHolidays = solution.GetUserAllAssignments(user.UserId)
+            .Where(a => !a.IsOnCall &&
+                        !constraints.IsHoliday(a.Date) &&
+                        !IsProtected(solution, constraints, user, a) &&
+                        Math.Abs((a.Date.Date - date.Date).Days) <= Math.Max(1, user.MaxConsecutiveShifts))
+            .OrderByDescending(a => a.ShiftLabel == label ? 1 : 0)
+            .ThenBy(a => Math.Abs((a.Date.Date - date.Date).Days))
+            .ToList();
+
+        foreach (var candidate in nearNonHolidays)
+        {
+            solution.RemoveAssignment(user.UserId, candidate.ShiftId, candidate.Date);
+            var ok = !MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date);
+            solution.AddAssignment(user.UserId, candidate.ShiftId, candidate.Date, candidate.ShiftLabel, candidate.IsOnCall);
+            if (ok)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private static SaShiftAssignment? TryFindRemovableNonHoliday(
