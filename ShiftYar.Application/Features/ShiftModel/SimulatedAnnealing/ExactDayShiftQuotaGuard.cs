@@ -355,21 +355,23 @@ public static class ExactDayShiftQuotaGuard
 
         if (needed > 0)
         {
-            TryTwoStepSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed, withConsecutiveRelief: false);
+            TryBfsSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed, withConsecutiveRelief: false);
         }
 
         if (needed > 0)
         {
-            TrySwapHolidayWithConsecutiveRelief(solution, constraints, user, shiftReq, label, targetTotal, ref needed);
-        }
-
-        if (needed > 0)
-        {
-            TryTwoStepSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed, withConsecutiveRelief: true);
+            TryBfsSwapHoliday(solution, constraints, user, shiftReq, label, targetTotal, ref needed, withConsecutiveRelief: true);
         }
     }
 
-    private static void TryTwoStepSwapHoliday(
+    private sealed record HolidaySwapNode(
+        DateTime Date,
+        SaShiftAssignment Assignment,
+        UserConstraint Owner,
+        HolidaySwapNode? Parent,
+        SaShiftAssignment? Relief);
+
+    private static void TryBfsSwapHoliday(
         ShiftSolution solution,
         ShiftConstraints constraints,
         UserConstraint user,
@@ -380,50 +382,30 @@ public static class ExactDayShiftQuotaGuard
         bool withConsecutiveRelief)
     {
         var holidays = EnumerateDates(constraints).Where(constraints.IsHoliday).ToList();
-        foreach (var date1 in holidays)
+        while (needed > 0)
         {
-            if (needed <= 0)
-            {
-                break;
-            }
+            var total = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
+            var queue = new Queue<HolidaySwapNode>();
+            var visited = new HashSet<(DateTime Date, int UserId)>();
 
-            if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date1) ||
-                !CanPlace(solution, constraints, user, shiftReq, label, date1, ignoreMaxConsecutive: withConsecutiveRelief))
+            foreach (var date1 in holidays)
             {
-                continue;
-            }
-
-            SaShiftAssignment? relief = null;
-            if (withConsecutiveRelief && MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date1))
-            {
-                relief = FindConsecutiveReliefShift(solution, constraints, user, label, date1);
-                if (relief == null)
+                if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date1) ||
+                    !CanPlace(solution, constraints, user, shiftReq, label, date1, ignoreMaxConsecutive: withConsecutiveRelief))
                 {
                     continue;
                 }
-            }
 
-            var bridges = solution.GetShiftAssignments(shiftReq.ShiftId, date1)
-                .Where(a => !a.IsOnCall && a.UserId != user.UserId)
-                .Select(a => new
+                SaShiftAssignment? relief = null;
+                if (withConsecutiveRelief && MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date1))
                 {
-                    Assignment = a,
-                    Bridge = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)
-                })
-                .Where(x => x.Bridge != null &&
-                            x.Bridge.SpecialtyId == user.SpecialtyId &&
-                            !IsProtected(solution, constraints, x.Bridge, x.Assignment))
-                .ToList();
-
-            foreach (var b in bridges)
-            {
-                if (needed <= 0)
-                {
-                    break;
+                    relief = FindConsecutiveReliefShift(solution, constraints, user, label, date1);
+                    if (relief == null)
+                    {
+                        continue;
+                    }
                 }
 
-                var bridge = b.Bridge!;
-                var total = DayShiftQuotaEligibility.CountLabel(solution, user.UserId, label);
                 var userNonHoliday = relief != null && relief.ShiftLabel == label
                     ? relief
                     : TryFindRemovableNonHoliday(solution, constraints, user, label, targetTotal, total);
@@ -432,155 +414,107 @@ public static class ExactDayShiftQuotaGuard
                     continue;
                 }
 
-                var swapped = false;
-                foreach (var date2 in holidays)
+                foreach (var a in solution.GetShiftAssignments(shiftReq.ShiftId, date1).Where(x => !x.IsOnCall && x.UserId != user.UserId))
                 {
-                    if (date2 == date1 ||
-                        solution.HasAssignment(bridge.UserId, shiftReq.ShiftId, date2) ||
-                        !CanPlace(solution, constraints, bridge, shiftReq, label, date2))
+                    var owner = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId);
+                    if (owner == null || owner.SpecialtyId != user.SpecialtyId || IsProtected(solution, constraints, owner, a))
                     {
                         continue;
                     }
 
-                    var donorMatch = solution.GetShiftAssignments(shiftReq.ShiftId, date2)
-                        .Where(a => !a.IsOnCall && a.UserId != user.UserId && a.UserId != bridge.UserId)
-                        .Select(a => new
-                        {
-                            Assignment = a,
-                            Donor = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)
-                        })
-                        .Where(x => x.Donor != null &&
-                                    x.Donor.SpecialtyId == user.SpecialtyId &&
-                                    !IsProtected(solution, constraints, x.Donor, x.Assignment))
-                        .Select(x =>
-                        {
-                            var donorHoliday = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, x.Donor!.UserId, label);
-                            var donorHolidayMin = GetHolidayExact(x.Donor, label) ?? 0;
-                            return new { x.Assignment, x.Donor, Surplus = donorHoliday - donorHolidayMin };
-                        })
-                        .Where(x => x.Surplus > 0)
-                        .OrderByDescending(x => x.Surplus)
-                        .FirstOrDefault();
-
-                    if (donorMatch == null)
+                    if (visited.Add((date1, owner.UserId)))
                     {
-                        continue;
+                        queue.Enqueue(new HolidaySwapNode(date1, a, owner, null, relief));
                     }
-
-                    if (!solution.RemoveAssignment(bridge.UserId, shiftReq.ShiftId, date1))
-                    {
-                        continue;
-                    }
-
-                    if (!solution.RemoveAssignment(donorMatch.Donor!.UserId, shiftReq.ShiftId, date2))
-                    {
-                        solution.AddAssignment(bridge.UserId, shiftReq.ShiftId, date1, label, isOnCall: false);
-                        continue;
-                    }
-
-                    if (relief != null && (userNonHoliday == null || relief.Date != userNonHoliday.Date || relief.ShiftId != userNonHoliday.ShiftId))
-                    {
-                        solution.RemoveAssignment(user.UserId, relief.ShiftId, relief.Date);
-                    }
-
-                    if (userNonHoliday != null)
-                    {
-                        solution.RemoveAssignment(user.UserId, userNonHoliday.ShiftId, userNonHoliday.Date);
-                        if (!solution.HasAssignment(donorMatch.Donor.UserId, userNonHoliday.ShiftId, userNonHoliday.Date) &&
-                            CanPlace(solution, constraints, donorMatch.Donor, shiftReq, label, userNonHoliday.Date))
-                        {
-                            solution.AddAssignment(donorMatch.Donor.UserId, userNonHoliday.ShiftId, userNonHoliday.Date, label, isOnCall: false);
-                        }
-                    }
-
-                    solution.AddAssignment(user.UserId, shiftReq.ShiftId, date1, label, isOnCall: false);
-                    solution.AddAssignment(bridge.UserId, shiftReq.ShiftId, date2, label, isOnCall: false);
-                    needed--;
-                    swapped = true;
-                    break;
-                }
-
-                if (swapped)
-                {
-                    break;
                 }
             }
-        }
-    }
 
-    private static void TrySwapHolidayWithConsecutiveRelief(
-        ShiftSolution solution,
-        ShiftConstraints constraints,
-        UserConstraint user,
-        ShiftRequirement shiftReq,
-        ShiftLabel label,
-        int? targetTotal,
-        ref int needed)
-    {
-        foreach (var date in EnumerateDates(constraints).Where(constraints.IsHoliday))
-        {
-            if (needed <= 0)
+            HolidaySwapNode? goal = null;
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                var ownerHoliday = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, current.Owner.UserId, label);
+                var ownerMin = GetHolidayExact(current.Owner, label) ?? 0;
+                if (ownerHoliday - ownerMin > 0)
+                {
+                    goal = current;
+                    break;
+                }
+
+                foreach (var nextDate in holidays)
+                {
+                    if (nextDate == current.Date ||
+                        solution.HasAssignment(current.Owner.UserId, shiftReq.ShiftId, nextDate) ||
+                        !CanPlace(solution, constraints, current.Owner, shiftReq, label, nextDate, ignoreMaxConsecutive: false))
+                    {
+                        continue;
+                    }
+
+                    foreach (var nextAsg in solution.GetShiftAssignments(shiftReq.ShiftId, nextDate)
+                        .Where(x => !x.IsOnCall && x.UserId != user.UserId && x.UserId != current.Owner.UserId))
+                    {
+                        var nextOwner = constraints.UserConstraints.FirstOrDefault(u => u.UserId == nextAsg.UserId);
+                        if (nextOwner == null || nextOwner.SpecialtyId != user.SpecialtyId || IsProtected(solution, constraints, nextOwner, nextAsg))
+                        {
+                            continue;
+                        }
+
+                        if (visited.Add((nextDate, nextOwner.UserId)))
+                        {
+                            queue.Enqueue(new HolidaySwapNode(nextDate, nextAsg, nextOwner, current, current.Relief));
+                        }
+                    }
+                }
+            }
+
+            if (goal == null)
             {
                 break;
             }
 
-            if (solution.HasAssignment(user.UserId, shiftReq.ShiftId, date) ||
-                !CanPlace(solution, constraints, user, shiftReq, label, date, ignoreMaxConsecutive: true))
+            var chain = new List<HolidaySwapNode>();
+            for (var n = goal; n != null; n = n.Parent)
             {
-                continue;
+                chain.Add(n);
+            }
+            chain.Reverse();
+
+            var first = chain[0];
+            var last = chain[^1];
+            var reliefToRemove = first.Relief;
+            var nonHolidayToRemove = reliefToRemove != null && reliefToRemove.ShiftLabel == label
+                ? reliefToRemove
+                : TryFindRemovableNonHoliday(solution, constraints, user, label, targetTotal, total);
+
+            foreach (var node in chain)
+            {
+                solution.RemoveAssignment(node.Owner.UserId, shiftReq.ShiftId, node.Date);
             }
 
-            if (!MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date))
+            if (reliefToRemove != null)
             {
-                continue;
+                solution.RemoveAssignment(user.UserId, reliefToRemove.ShiftId, reliefToRemove.Date);
             }
 
-            var donorMatch = solution.GetShiftAssignments(shiftReq.ShiftId, date)
-                .Where(a => !a.IsOnCall && a.UserId != user.UserId)
-                .Select(a => new
-                {
-                    Assignment = a,
-                    Donor = constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)
-                })
-                .Where(x => x.Donor != null &&
-                            x.Donor.SpecialtyId == user.SpecialtyId &&
-                            !IsProtected(solution, constraints, x.Donor, x.Assignment))
-                .Select(x =>
-                {
-                    var donorHoliday = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, x.Donor!.UserId, label);
-                    var donorHolidayMin = GetHolidayExact(x.Donor, label) ?? 0;
-                    return new { x.Assignment, x.Donor, Surplus = donorHoliday - donorHolidayMin };
-                })
-                .Where(x => x.Surplus > 0)
-                .OrderByDescending(x => x.Surplus)
-                .FirstOrDefault();
-
-            if (donorMatch == null)
+            if (nonHolidayToRemove != null &&
+                (reliefToRemove == null || nonHolidayToRemove.Date != reliefToRemove.Date || nonHolidayToRemove.ShiftId != reliefToRemove.ShiftId))
             {
-                continue;
+                solution.RemoveAssignment(user.UserId, nonHolidayToRemove.ShiftId, nonHolidayToRemove.Date);
             }
 
-            // Find an unprotected non-holiday shift of `user` near `date` whose removal clears the consecutive-workday block
-            var relief = FindConsecutiveReliefShift(solution, constraints, user, label, date);
-            if (relief == null)
+            if (nonHolidayToRemove != null &&
+                !solution.HasAssignment(last.Owner.UserId, nonHolidayToRemove.ShiftId, nonHolidayToRemove.Date) &&
+                CanPlace(solution, constraints, last.Owner, shiftReq, label, nonHolidayToRemove.Date))
             {
-                continue;
+                solution.AddAssignment(last.Owner.UserId, nonHolidayToRemove.ShiftId, nonHolidayToRemove.Date, label, isOnCall: false);
             }
 
-            if (!solution.RemoveAssignment(donorMatch.Donor!.UserId, shiftReq.ShiftId, date))
+            solution.AddAssignment(user.UserId, shiftReq.ShiftId, first.Date, label, isOnCall: false);
+            for (var i = 0; i < chain.Count - 1; i++)
             {
-                continue;
+                solution.AddAssignment(chain[i].Owner.UserId, shiftReq.ShiftId, chain[i + 1].Date, label, isOnCall: false);
             }
 
-            solution.RemoveAssignment(user.UserId, relief.ShiftId, relief.Date);
-            if (relief.ShiftLabel == label &&
-                !solution.HasAssignment(donorMatch.Donor.UserId, relief.ShiftId, relief.Date) &&
-                CanPlace(solution, constraints, donorMatch.Donor, shiftReq, label, relief.Date))
-            {
-                solution.AddAssignment(donorMatch.Donor.UserId, relief.ShiftId, relief.Date, label, isOnCall: false);
-            }
-
-            solution.AddAssignment(user.UserId, shiftReq.ShiftId, date, label, isOnCall: false);
             needed--;
         }
     }
