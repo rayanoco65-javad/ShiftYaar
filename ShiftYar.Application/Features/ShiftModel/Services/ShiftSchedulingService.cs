@@ -1190,6 +1190,17 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
                         scheduler.RefreshSolutionViolations(candidateSolution);
                     }
+                    OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+                    if (ShiftResponsibilityRules.IsApplicable(constraints))
+                    {
+                        ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+                        if (ShiftResponsibilityRules.GetViolations(candidateSolution, constraints).Count > 0)
+                        {
+                            ShiftResponsibilityRules.RepairResponsibilityDeficits(candidateSolution, constraints);
+                            ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+                        }
+                    }
+                    scheduler.RefreshSolutionViolations(candidateSolution);
                     EnsureExactDayShiftQuotasOrThrow(scheduler, candidateSolution);
                     EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
                     EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);
@@ -4134,6 +4145,17 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
                         scheduler.RefreshSolutionViolations(candidateSolution);
                     }
+                    OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+                    if (ShiftResponsibilityRules.IsApplicable(constraints))
+                    {
+                        ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+                        if (ShiftResponsibilityRules.GetViolations(candidateSolution, constraints).Count > 0)
+                        {
+                            ShiftResponsibilityRules.RepairResponsibilityDeficits(candidateSolution, constraints);
+                            ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+                        }
+                    }
+                    scheduler.RefreshSolutionViolations(candidateSolution);
                     EnsureExactDayShiftQuotasOrThrow(scheduler, candidateSolution);
                     EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
                     EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);

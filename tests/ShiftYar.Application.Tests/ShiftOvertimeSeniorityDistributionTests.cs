@@ -412,6 +412,192 @@ public class ShiftOvertimeSeniorityDistributionTests
         Assert.Equal(14.0, u1Hours);
     }
 
+    [Fact]
+    public void OvertimeBalanceGuard_DeficitFill_UsesIntraDaySlide_WhenDirectEveningTransferBlocked()
+    {
+        // کاربر دارای کسر کار (حتی بدون رضایت اضافه‌کار) نمی‌تواند مستقیماً عصر روز هدف را بگیرد،
+        // اما همکار سوم از صبح به عصر می‌لغزد و شیفت صبح به کاربر دارای کسر کار می‌رسد.
+        var start = new DateTime(2026, 9, 1);
+        var targetDate = start.AddDays(5);
+
+        var deficitUser = MakeUser(1, experienceYears: 8, requiredHours: 14, overtimeConsent: false);
+        var surplusUser = MakeUser(2, experienceYears: 8, requiredHours: 7, overtimeConsent: true);
+        var helperUser = MakeUser(3, experienceYears: 5, requiredHours: 7, overtimeConsent: true);
+
+        // کاربر دارای کسر کار روی روز هدف شیفت عصر را مسدود دارد ولی صبح را می‌تواند بگیرد
+        deficitUser.UnavailableShiftSlots.Add(new() { Date = targetDate, ShiftLabel = ShiftLabel.Evening });
+
+        var morningReq = new ShiftRequirement
+        {
+            ShiftId = 1,
+            ShiftLabel = ShiftLabel.Morning,
+            DepartmentId = 1,
+            DurationHours = 7,
+            SpecialtyRequirements = [new SpecialtyRequirement { SpecialtyId = 10, RequiredTotalCount = 1 }]
+        };
+        var eveningReq = new ShiftRequirement
+        {
+            ShiftId = 2,
+            ShiftLabel = ShiftLabel.Evening,
+            DepartmentId = 1,
+            DurationHours = 7,
+            SpecialtyRequirements = [new SpecialtyRequirement { SpecialtyId = 10, RequiredTotalCount = 1 }]
+        };
+
+        var constraints = new ShiftConstraints
+        {
+            StartDate = start,
+            EndDate = start.AddDays(10),
+            UserConstraints = [deficitUser, surplusUser, helperUser],
+            ShiftRequirements = [morningReq, eveningReq],
+            HardRules = new HardRuleSet
+            {
+                EnforceSpecialtyCapacity = true,
+                EnforceMaxShiftsPerDay = true,
+                ForbidDuplicateDailyAssignments = true,
+                EnforceProductivityHours = true
+            },
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            SoftWeights = SoftRuleWeights.CreateDefault()
+        };
+
+        var solution = new ShiftSolution();
+        // deficitUser: 1 شیفت (7h، کسر کار 7h)
+        solution.AddAssignment(deficitUser.UserId, morningReq.ShiftId, start, ShiftLabel.Morning, false);
+        // surplusUser: 2 شیفت (14h، اضافه‌کار 7h) شامل عصر targetDate
+        solution.AddAssignment(surplusUser.UserId, morningReq.ShiftId, start.AddDays(1), ShiftLabel.Morning, false);
+        solution.AddAssignment(surplusUser.UserId, eveningReq.ShiftId, targetDate, ShiftLabel.Evening, false);
+        // helperUser: صبح targetDate (7h، دقیقاً به اندازه موظفی)
+        solution.AddAssignment(helperUser.UserId, morningReq.ShiftId, targetDate, ShiftLabel.Morning, false);
+
+        OvertimeBalanceGuard.Enforce(solution, constraints);
+
+        var lookup = ProductivityWorkedHoursCalculator.BuildShiftInfoLookup(constraints.ShiftRequirements);
+        var deficitHours = OvertimeBalanceGuard.CalculateHours(solution, deficitUser, lookup, constraints);
+        var surplusHours = OvertimeBalanceGuard.CalculateHours(solution, surplusUser, lookup, constraints);
+
+        Assert.Equal(14.0, deficitHours);
+        Assert.Equal(7.0, surplusHours);
+        Assert.Single(solution.GetShiftAssignments(morningReq.ShiftId, targetDate).Where(a => !a.IsOnCall));
+        Assert.Single(solution.GetShiftAssignments(eveningReq.ShiftId, targetDate).Where(a => !a.IsOnCall));
+    }
+
+    [Fact]
+    public void OvertimeBalanceGuard_DeficitFill_SwapsWeekdayWithHolidayShift_ToEliminateDeficit()
+    {
+        // هر دو کاربر هر روز یک شیفت مجاز دارند (MaxShiftsPerDay=1) و امکان انتقال مستقیم نیست؛
+        // معاوضه شیفت روز عادی کاربر دارای کسر کار با شیفت روز تعطیل کاربر دارای اضافه‌کار، کسر کار را جبران می‌کند.
+        var start = new DateTime(2026, 9, 1);
+        var weekday = start.AddDays(1);
+        var holiday = start.AddDays(2); // تعطیل رسمی -> ضریب 1.5 (10.5 ساعت)
+
+        var deficitUser = MakeUser(1, experienceYears: 8, requiredHours: 10.5m, overtimeConsent: false);
+        var surplusUser = MakeUser(2, experienceYears: 8, requiredHours: 7m, overtimeConsent: true);
+
+        // هر دو کاربر در روزهای دیگر غیرفعال هستند تا فقط معاوضه ممکن باشد
+        deficitUser.UnavailableDates.Add(start);
+        surplusUser.UnavailableDates.Add(start);
+
+        var morningReq = new ShiftRequirement
+        {
+            ShiftId = 1,
+            ShiftLabel = ShiftLabel.Morning,
+            DepartmentId = 1,
+            DurationHours = 7,
+            SpecialtyRequirements = [new SpecialtyRequirement { SpecialtyId = 10, RequiredTotalCount = 1 }]
+        };
+
+        var constraints = new ShiftConstraints
+        {
+            StartDate = start,
+            EndDate = start.AddDays(3),
+            HolidayDates = [holiday],
+            UserConstraints = [deficitUser, surplusUser],
+            ShiftRequirements = [morningReq],
+            HardRules = new HardRuleSet
+            {
+                EnforceSpecialtyCapacity = true,
+                EnforceMaxShiftsPerDay = true,
+                ForbidDuplicateDailyAssignments = true,
+                EnforceProductivityHours = true
+            },
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            SoftWeights = SoftRuleWeights.CreateDefault()
+        };
+
+        // جلوگیری از انتقال مستقیم با اشغال روز تعطیل برای هر دو یا هم‌زمانی:
+        // deficitUser فقط روز عادی شیفت دارد، surplusUser روز تعطیل + روز عادی دارد، اما deficitUser در روز عادی اولی غیرفعال است
+        var solution = new ShiftSolution();
+        solution.AddAssignment(deficitUser.UserId, morningReq.ShiftId, weekday, ShiftLabel.Morning, false); // 7h (کسر 3.5h)
+        solution.AddAssignment(surplusUser.UserId, morningReq.ShiftId, holiday, ShiftLabel.Morning, false); // 10.5h (اضافه‌کار 3.5h)
+
+        // روی weekday هر دو فقط 1 شیفت می‌توانند بگیرند و روی holiday فقط 1 نفر لازم است؛
+        // چون deficitUser روی holiday شیفت ندارد، ابتدا انتقال مستقیم holiday بررسی می‌شود؛ برای تست دقیق Swap،
+        // فرض می‌کنیم deficitUser روی holiday شیفت دیگری (مثلاً غیرقابل انتقال؟ نه، MaxConsecutive یا همان روز) ندارد،
+        // ولی اگر ظرفیت holiday پر است و deficitUser روی weekday دیگر شیفت دارد:
+        // در اینجا surplusUser در weekday هم غیرفعال نیست، پس swap weekday<->holiday مستقیم اجرا می‌شود اگر deficitUser روی holiday از قبل شیفتی نداشته باشد ولی اضافه کردن بدون حذف ممکن نباشد (مثلاً MaxConsecutiveShifts = 1).
+        deficitUser.MaxConsecutiveShifts = 1; // نمی‌تواند دو روز پشت سر هم (weekday و holiday) شیفت بگیرد!
+        surplusUser.MaxConsecutiveShifts = 1;
+
+        OvertimeBalanceGuard.Enforce(solution, constraints);
+
+        var lookup = ProductivityWorkedHoursCalculator.BuildShiftInfoLookup(constraints.ShiftRequirements);
+        var deficitHours = OvertimeBalanceGuard.CalculateHours(solution, deficitUser, lookup, constraints);
+        var surplusHours = OvertimeBalanceGuard.CalculateHours(solution, surplusUser, lookup, constraints);
+
+        Assert.Equal(10.5, deficitHours);
+        Assert.Equal(7.0, surplusHours);
+    }
+
+    [Fact]
+    public void OvertimeBalanceGuard_DeficitFill_TransfersNightShift_WhenDayTransfersUnavailable()
+    {
+        // کاربر دارای کسر کار بدون رضایت اضافه‌کار، وقتی انتقال شیفت روزانه ممکن نیست، شیفت شب مازاد همکار را می‌گیرد.
+        var start = new DateTime(2026, 9, 1);
+        var deficitUser = MakeUser(1, experienceYears: 8, requiredHours: 18, overtimeConsent: false);
+        var surplusUser = MakeUser(2, experienceYears: 8, requiredHours: 18, overtimeConsent: true);
+
+        var nightReq = new ShiftRequirement
+        {
+            ShiftId = 3,
+            ShiftLabel = ShiftLabel.Night,
+            DepartmentId = 1,
+            DurationHours = 12, // 18h با ضریب 1.5
+            SpecialtyRequirements = [new SpecialtyRequirement { SpecialtyId = 10, RequiredTotalCount = 1 }]
+        };
+
+        var constraints = new ShiftConstraints
+        {
+            StartDate = start,
+            EndDate = start.AddDays(10),
+            UserConstraints = [deficitUser, surplusUser],
+            ShiftRequirements = [nightReq],
+            HardRules = new HardRuleSet
+            {
+                EnforceSpecialtyCapacity = true,
+                EnforceMaxShiftsPerDay = true,
+                ForbidDuplicateDailyAssignments = true,
+                EnforceProductivityHours = true
+            },
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            SoftWeights = SoftRuleWeights.CreateDefault()
+        };
+
+        var solution = new ShiftSolution();
+        // surplusUser دو شب دارد (36h، اضافه‌کار 18h) و deficitUser صفر شب (کسر کار 18h)
+        solution.AddAssignment(surplusUser.UserId, nightReq.ShiftId, start, ShiftLabel.Night, false);
+        solution.AddAssignment(surplusUser.UserId, nightReq.ShiftId, start.AddDays(4), ShiftLabel.Night, false);
+
+        OvertimeBalanceGuard.Enforce(solution, constraints);
+
+        var lookup = ProductivityWorkedHoursCalculator.BuildShiftInfoLookup(constraints.ShiftRequirements);
+        var deficitHours = OvertimeBalanceGuard.CalculateHours(solution, deficitUser, lookup, constraints);
+        var surplusHours = OvertimeBalanceGuard.CalculateHours(solution, surplusUser, lookup, constraints);
+
+        Assert.Equal(18.0, deficitHours);
+        Assert.Equal(18.0, surplusHours);
+    }
+
     private static ShiftConstraints BuildConstraints(
         DateTime start,
         List<UserConstraint> users,

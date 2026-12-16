@@ -51,6 +51,9 @@ public static class OvertimeBalanceGuard
 
         // ۴) پاس پایانی: تضمین عدم وجود کسری کار پس از بازتوزیع اضافه‌کار
         EnforceDeficitFill(solution, constraints, users, lookup);
+
+        // ۵) حفظ تعادل صبح/عصر پس از جابه‌جایی‌های کسر کار و اضافه‌کار
+        MorningEveningBalanceGuard.Enforce(solution, constraints);
     }
 
     /// <summary>
@@ -113,13 +116,28 @@ public static class OvertimeBalanceGuard
                 {
                     var donor = donorInfo.User;
                     var donorAssignments = solution.GetUserAllAssignments(donor.UserId)
-                        .Where(a => !a.IsOnCall && !IsProtected(constraints, donor, a))
+                        .Where(a => !a.IsOnCall && CanRemoveForBalance(solution, constraints, donor, a))
                         .Where(a => a.ShiftLabel == ShiftLabel.Morning || a.ShiftLabel == ShiftLabel.Evening)
-                        .OrderBy(a => a.Date)
+                        .OrderBy(a => a.ShiftLabel == ShiftLabel.Morning ? 0 : 1)
+                        .ThenBy(a => a.Date)
                         .ToList();
 
                     foreach (var asg in donorAssignments)
                     {
+                        var donorShiftHours = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                            lookup[asg.ShiftId], constraints.IsHoliday(asg.Date), donor.IncludedInProductivityPlan);
+                        if (donorInfo.Worked - donorShiftHours < donorInfo.Required - 0.25)
+                        {
+                            continue;
+                        }
+
+                        var receiverShiftHours = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                            lookup[asg.ShiftId], constraints.IsHoliday(asg.Date), receiver.IncludedInProductivityPlan);
+                        if (receiverWorked + receiverShiftHours > GetDeficitFillMaxHours(receiver) + 0.25)
+                        {
+                            continue;
+                        }
+
                         if (!CanTakeShift(solution, constraints, lookup, receiver, asg))
                         {
                             continue;
@@ -135,6 +153,55 @@ public static class OvertimeBalanceGuard
                         solution.AddAssignment(receiver.UserId, asg.ShiftId, asg.Date, asg.ShiftLabel, isOnCall: false);
 
                         LogAction?.Invoke($"Route 1 success: Transferred {asg.ShiftLabel} on {asg.Date:yyyy-MM-dd} from {donor.UserName} to {receiver.UserName}");
+                        progressed = true;
+                        break;
+                    }
+
+                    if (progressed) break;
+                }
+
+                if (progressed) break;
+
+                // مسیر ۱-ب: انتقال مستقیم شیفت شب (در صورت مجاز بودن سهمیه و جلوگیری از کسری اهداکننده)
+                foreach (var donorInfo in donors)
+                {
+                    var donor = donorInfo.User;
+                    var donorNightAssignments = solution.GetUserAllAssignments(donor.UserId)
+                        .Where(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Night && CanRemoveForBalance(solution, constraints, donor, a))
+                        .OrderBy(a => a.Date)
+                        .ToList();
+
+                    foreach (var asg in donorNightAssignments)
+                    {
+                        var donorShiftHours = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                            lookup[asg.ShiftId], constraints.IsHoliday(asg.Date), donor.IncludedInProductivityPlan);
+                        if (donorInfo.Worked - donorShiftHours < donorInfo.Required - 0.25)
+                        {
+                            continue;
+                        }
+
+                        var receiverShiftHours = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                            lookup[asg.ShiftId], constraints.IsHoliday(asg.Date), receiver.IncludedInProductivityPlan);
+                        if (receiverWorked + receiverShiftHours > GetDeficitFillMaxHours(receiver) + 0.25)
+                        {
+                            continue;
+                        }
+
+                        if (!CanTakeShift(solution, constraints, lookup, receiver, asg))
+                        {
+                            continue;
+                        }
+
+                        if (!WouldPreserveManagerMix(solution, constraints, asg.ShiftId, asg.Date, donor.UserId, receiver.UserId))
+                        {
+                            continue;
+                        }
+
+                        solution.UnlockSkeletonAssignment(donor.UserId, asg.ShiftId, asg.Date);
+                        solution.RemoveAssignment(donor.UserId, asg.ShiftId, asg.Date, force: true);
+                        solution.AddAssignment(receiver.UserId, asg.ShiftId, asg.Date, asg.ShiftLabel, isOnCall: false);
+
+                        LogAction?.Invoke($"Route 1B (Night) success: Transferred Night on {asg.Date:yyyy-MM-dd} from {donor.UserName} to {receiver.UserName}");
                         progressed = true;
                         break;
                     }
@@ -472,6 +539,20 @@ public static class OvertimeBalanceGuard
                 }
 
                 if (progressed) break;
+
+                // مسیر ۳: اسلاید درون‌روزی ۳-طرفه برای جبران کسر کار (صبح<->عصر در یک روز)
+                if (TryIntraDayDeficitSlide(solution, constraints, lookup, receiver, receiverWorked, donors.Select(d => (d.User, d.Worked, d.Required)).ToList()))
+                {
+                    progressed = true;
+                    break;
+                }
+
+                // مسیر ۴: معاوضه ۲-طرفه شیفت کم‌ساعت با شیفت پرساعت (مثلاً عادی با تعطیل یا شب)
+                if (TryDeficitHourGainSwap(solution, constraints, lookup, receiver, receiverWorked, donors.Select(d => (d.User, d.Worked, d.Required)).ToList()))
+                {
+                    progressed = true;
+                    break;
+                }
             }
 
             if (!progressed)
@@ -479,6 +560,247 @@ public static class OvertimeBalanceGuard
                 break;
             }
         }
+    }
+
+    private static double GetDeficitFillMaxHours(UserConstraint user)
+    {
+        var maxAllowed = ProjectPersonnelProductivityPriority.GetMaxAllowedSchedulingHours(user);
+        if (ProjectPersonnelProductivityPriority.IsProjectPersonnel(user) || !user.ProductivityRequiredHours.HasValue)
+        {
+            return maxAllowed;
+        }
+
+        // برای پرسنل غیرطرحی دارای کسر کار، جبران کسر کار اولویت دارد حتی اگر یک شیفت تا ۳ ساعت از سقف موظفی عبور کند
+        return Math.Max(maxAllowed, (double)user.ProductivityRequiredHours.Value + 3.0);
+    }
+
+    private static bool TryIntraDayDeficitSlide(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        IReadOnlyDictionary<int, ProductivityWorkedHoursCalculator.ShiftWorkInfo> lookup,
+        UserConstraint receiver,
+        double receiverWorked,
+        List<(UserConstraint User, double Worked, double Required)> donors)
+    {
+        var maxReceiverHours = GetDeficitFillMaxHours(receiver);
+
+        foreach (var donorInfo in donors)
+        {
+            var donor = donorInfo.User;
+            var donorAssignments = solution.GetUserAllAssignments(donor.UserId)
+                .Where(a => !a.IsOnCall && CanRemoveForBalance(solution, constraints, donor, a))
+                .Where(a => a.ShiftLabel == ShiftLabel.Morning || a.ShiftLabel == ShiftLabel.Evening)
+                .OrderByDescending(a => a.Date)
+                .ToList();
+
+            foreach (var asg in donorAssignments)
+            {
+                var date = asg.Date.Date;
+                var donorShiftHours = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                    lookup[asg.ShiftId], constraints.IsHoliday(date), donor.IncludedInProductivityPlan);
+                if (donorInfo.Worked - donorShiftHours < donorInfo.Required - 0.25)
+                {
+                    continue;
+                }
+
+                var donorShiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftId == asg.ShiftId);
+                if (donorShiftReq == null) continue;
+
+                var oppositeLabel = asg.ShiftLabel == ShiftLabel.Evening ? ShiftLabel.Morning : ShiftLabel.Evening;
+                var otherShiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftLabel == oppositeLabel);
+                if (otherShiftReq == null) continue;
+
+                var receiverEffectiveHours = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                    lookup[otherShiftReq.ShiftId], constraints.IsHoliday(date), receiver.IncludedInProductivityPlan);
+                if (receiverWorked + receiverEffectiveHours > maxReceiverHours + 0.25)
+                {
+                    continue;
+                }
+
+                var receiverTargetTemplate = new SaShiftAssignment
+                {
+                    UserId = receiver.UserId,
+                    ShiftId = otherShiftReq.ShiftId,
+                    Date = date,
+                    ShiftLabel = oppositeLabel,
+                    IsOnCall = false
+                };
+                if (!CanTakeShift(solution, constraints, lookup, receiver, receiverTargetTemplate))
+                {
+                    continue;
+                }
+
+                var otherAssignees = solution.GetShiftAssignments(otherShiftReq.ShiftId, date)
+                    .Where(a => !a.IsOnCall)
+                    .ToList();
+                if (otherAssignees.Count == 0) continue;
+
+                var slideCandidates = otherAssignees
+                    .Select(a => (Assignment: a, User: constraints.UserConstraints.FirstOrDefault(u => u.UserId == a.UserId)))
+                    .Where(x => x.User != null
+                        && x.User!.UserId != donor.UserId
+                        && x.User!.UserId != receiver.UserId
+                        && CanRemoveForBalance(solution, constraints, x.User!, x.Assignment))
+                    .OrderBy(x =>
+                    {
+                        if (ShiftManagerRules.RequiresAnyManager(donorShiftReq))
+                        {
+                            return ShiftManagerRules.IsLevel1(x.User!) ? 0 : ShiftManagerRules.IsManager(x.User!) ? 1 : 2;
+                        }
+                        return 0;
+                    })
+                    .ToList();
+
+                foreach (var cand in slideCandidates)
+                {
+                    var mUser = cand.User!;
+                    if (mUser.UnavailableDates.Any(d => d.Date == date)) continue;
+                    if (mUser.UnavailableShiftSlots.Any(s => s.Date.Date == date && s.ShiftLabel == asg.ShiftLabel)) continue;
+                    if (!ShiftEligibilityResolver.MayTakeLabelOnDate(mUser, asg.ShiftLabel, date)) continue;
+                    if (!DayShiftQuotaEligibility.CanAssignInCoverageFill(solution, constraints, mUser, asg.ShiftLabel, date)) continue;
+
+                    var mAsgsWithoutCurrent = solution.GetUserAllAssignments(mUser.UserId)
+                        .Where(a => !(a.Date.Date == date && a.ShiftId == cand.Assignment.ShiftId))
+                        .ToList();
+                    if (AdjacentShiftRestRules.WouldConflict(mAsgsWithoutCurrent, date, asg.ShiftLabel, constraints)) continue;
+
+                    if (!WouldPreserveManagerMix(solution, constraints, donorShiftReq.ShiftId, date, donor.UserId, mUser.UserId))
+                    {
+                        continue;
+                    }
+
+                    if (!WouldPreserveManagerMix(solution, constraints, otherShiftReq.ShiftId, date, mUser.UserId, receiver.UserId))
+                    {
+                        continue;
+                    }
+
+                    solution.UnlockSkeletonAssignment(donor.UserId, asg.ShiftId, asg.Date);
+                    solution.RemoveAssignment(donor.UserId, asg.ShiftId, asg.Date, force: true);
+                    solution.UnlockSkeletonAssignment(mUser.UserId, cand.Assignment.ShiftId, cand.Assignment.Date);
+                    solution.RemoveAssignment(mUser.UserId, cand.Assignment.ShiftId, cand.Assignment.Date, force: true);
+                    solution.AddAssignment(mUser.UserId, donorShiftReq.ShiftId, date, asg.ShiftLabel, isOnCall: false);
+                    solution.AddAssignment(receiver.UserId, otherShiftReq.ShiftId, date, oppositeLabel, isOnCall: false);
+
+                    LogAction?.Invoke($"[DeficitIntraDaySlide] On {date:yyyy-MM-dd}: Removed {donor.UserName} from {asg.ShiftLabel}, moved {mUser.UserName} to {asg.ShiftLabel}, assigned {receiver.UserName} to {oppositeLabel}");
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryDeficitHourGainSwap(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        IReadOnlyDictionary<int, ProductivityWorkedHoursCalculator.ShiftWorkInfo> lookup,
+        UserConstraint receiver,
+        double receiverWorked,
+        List<(UserConstraint User, double Worked, double Required)> donors)
+    {
+        var maxReceiverHours = GetDeficitFillMaxHours(receiver);
+        var receiverAssignments = solution.GetUserAllAssignments(receiver.UserId)
+            .Where(a => !a.IsOnCall && CanRemoveForBalance(solution, constraints, receiver, a))
+            .OrderBy(a => a.Date)
+            .ToList();
+
+        if (receiverAssignments.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var donorInfo in donors)
+        {
+            var donor = donorInfo.User;
+            var donorAssignments = solution.GetUserAllAssignments(donor.UserId)
+                .Where(a => !a.IsOnCall && CanRemoveForBalance(solution, constraints, donor, a))
+                .OrderByDescending(a => ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                    lookup[a.ShiftId], constraints.IsHoliday(a.Date), receiver.IncludedInProductivityPlan))
+                .ToList();
+
+            foreach (var dAsg in donorAssignments)
+            {
+                var dEffReceiver = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                    lookup[dAsg.ShiftId], constraints.IsHoliday(dAsg.Date), receiver.IncludedInProductivityPlan);
+                var dEffDonor = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                    lookup[dAsg.ShiftId], constraints.IsHoliday(dAsg.Date), donor.IncludedInProductivityPlan);
+
+                foreach (var rAsg in receiverAssignments)
+                {
+                    if (dAsg.Date.Date == rAsg.Date.Date)
+                    {
+                        continue;
+                    }
+
+                    // برای حفظ سهمیه‌های دقیق روز/شب/تعطیل در معاوضه، برچسب و وضعیت تعطیلی باید هم‌نوع یا غیرمقید باشد
+                    var sameLabel = dAsg.ShiftLabel == rAsg.ShiftLabel;
+                    var sameHoliday = constraints.IsHoliday(dAsg.Date) == constraints.IsHoliday(rAsg.Date);
+                    if (!sameLabel && (receiver.HasExactNightQuota || donor.HasExactNightQuota || receiver.ExactNightShiftCount.HasValue || donor.ExactNightShiftCount.HasValue || receiver.ExactMorningShiftCount.HasValue || donor.ExactMorningShiftCount.HasValue || receiver.ExactEveningShiftCount.HasValue || donor.ExactEveningShiftCount.HasValue))
+                    {
+                        continue;
+                    }
+                    if (!sameHoliday && (receiver.ExactHolidayShiftCount.HasValue || donor.ExactHolidayShiftCount.HasValue || receiver.ExactHolidayMorningShiftCount.HasValue || donor.ExactHolidayMorningShiftCount.HasValue || receiver.ExactHolidayEveningShiftCount.HasValue || donor.ExactHolidayEveningShiftCount.HasValue))
+                    {
+                        continue;
+                    }
+
+                    var rEffReceiver = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                        lookup[rAsg.ShiftId], constraints.IsHoliday(rAsg.Date), receiver.IncludedInProductivityPlan);
+                    var rEffDonor = ProductivityWorkedHoursCalculator.ResolveCreditedHours(
+                        lookup[rAsg.ShiftId], constraints.IsHoliday(rAsg.Date), donor.IncludedInProductivityPlan);
+
+                    var rGain = dEffReceiver - rEffReceiver;
+                    var dLoss = dEffDonor - rEffDonor;
+                    if (rGain < 1.0 || dLoss < 1.0)
+                    {
+                        continue;
+                    }
+
+                    if (donorInfo.Worked - dLoss < donorInfo.Required - 0.25)
+                    {
+                        continue;
+                    }
+
+                    if (receiverWorked + rGain > maxReceiverHours + 0.25)
+                    {
+                        continue;
+                    }
+
+                    if (!WouldPreserveManagerMix(solution, constraints, dAsg.ShiftId, dAsg.Date, donor.UserId, receiver.UserId)
+                        || !WouldPreserveManagerMix(solution, constraints, rAsg.ShiftId, rAsg.Date, receiver.UserId, donor.UserId))
+                    {
+                        continue;
+                    }
+
+                    var dWasSkeleton = solution.IsLockedSkeleton(donor.UserId, dAsg.ShiftId, dAsg.Date);
+                    var rWasSkeleton = solution.IsLockedSkeleton(receiver.UserId, rAsg.ShiftId, rAsg.Date);
+
+                    solution.UnlockSkeletonAssignment(donor.UserId, dAsg.ShiftId, dAsg.Date);
+                    solution.RemoveAssignment(donor.UserId, dAsg.ShiftId, dAsg.Date, force: true);
+                    solution.UnlockSkeletonAssignment(receiver.UserId, rAsg.ShiftId, rAsg.Date);
+                    solution.RemoveAssignment(receiver.UserId, rAsg.ShiftId, rAsg.Date, force: true);
+
+                    var canSwap = CanTakeShift(solution, constraints, lookup, receiver, dAsg)
+                        && CanTakeShift(solution, constraints, lookup, donor, rAsg);
+
+                    if (canSwap)
+                    {
+                        solution.AddAssignment(receiver.UserId, dAsg.ShiftId, dAsg.Date, dAsg.ShiftLabel, isOnCall: false);
+                        solution.AddAssignment(donor.UserId, rAsg.ShiftId, rAsg.Date, rAsg.ShiftLabel, isOnCall: false);
+                        LogAction?.Invoke($"[DeficitSwap] Swapped {receiver.UserName}'s {rAsg.ShiftLabel} ({rAsg.Date:yyyy-MM-dd}) with {donor.UserName}'s {dAsg.ShiftLabel} ({dAsg.Date:yyyy-MM-dd}), receiver +{rGain:F1}h");
+                        return true;
+                    }
+
+                    // بازگرداندن وضعیت در صورت عدم امکان معاوضه
+                    solution.AddAssignment(donor.UserId, dAsg.ShiftId, dAsg.Date, dAsg.ShiftLabel, isOnCall: false);
+                    if (dWasSkeleton) solution.LockSkeletonAssignment(donor.UserId, dAsg.ShiftId, dAsg.Date);
+                    solution.AddAssignment(receiver.UserId, rAsg.ShiftId, rAsg.Date, rAsg.ShiftLabel, isOnCall: false);
+                    if (rWasSkeleton) solution.LockSkeletonAssignment(receiver.UserId, rAsg.ShiftId, rAsg.Date);
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1158,7 +1480,7 @@ public static class OvertimeBalanceGuard
                         var receiver = receiverInfo.User;
 
                         var donorAssignments = solution.GetUserAllAssignments(donor.UserId)
-                            .Where(a => !a.IsOnCall && !IsProtected(constraints, donor, a))
+                            .Where(a => !a.IsOnCall && CanRemoveForBalance(solution, constraints, donor, a))
                             .Where(a => a.ShiftLabel == ShiftLabel.Morning || a.ShiftLabel == ShiftLabel.Evening)
                             .OrderBy(a => a.ShiftLabel == ShiftLabel.Morning ? 0 : 1)
                             .ThenByDescending(a => a.Date)
@@ -1295,6 +1617,98 @@ public static class OvertimeBalanceGuard
         return CalculateHours(solution, user, lookup, constraints);
     }
 
+    private static bool CanRemoveForBalance(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint donor,
+        SaShiftAssignment assignment)
+    {
+        if (IsProtected(constraints, donor, assignment))
+        {
+            return false;
+        }
+
+        if (donor.HasCoupledShiftRules)
+        {
+            var sameDayOthers = solution.GetUserAssignments(donor.UserId, assignment.Date)
+                .Where(a => !a.IsOnCall && a.ShiftId != assignment.ShiftId);
+            if (sameDayOthers.Any(other => donor.GetRequiredCoupledShift(other.ShiftLabel) == assignment.ShiftLabel))
+            {
+                return false;
+            }
+        }
+
+        if (assignment.ShiftLabel == ShiftLabel.Morning && donor.ExactMorningShiftCount.HasValue)
+        {
+            var count = DayShiftQuotaEligibility.CountLabel(solution, donor.UserId, ShiftLabel.Morning);
+            if (count <= donor.ExactMorningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+        else if (assignment.ShiftLabel == ShiftLabel.Evening && donor.ExactEveningShiftCount.HasValue)
+        {
+            var count = DayShiftQuotaEligibility.CountLabel(solution, donor.UserId, ShiftLabel.Evening);
+            if (count <= donor.ExactEveningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+        else if (assignment.ShiftLabel == ShiftLabel.Night && donor.ExactNightShiftCount.HasValue)
+        {
+            var count = solution.GetUserAllAssignments(donor.UserId)
+                .Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Night);
+            if (count <= donor.ExactNightShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (constraints.IsHoliday(assignment.Date))
+        {
+            if (donor.ExactHolidayShiftCount.HasValue)
+            {
+                var totalHoliday = HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, donor.UserId);
+                if (totalHoliday <= donor.ExactHolidayShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+
+            if (assignment.ShiftLabel == ShiftLabel.Morning && donor.ExactHolidayMorningShiftCount.HasValue)
+            {
+                var holidayMorning = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, donor.UserId, ShiftLabel.Morning);
+                if (holidayMorning <= donor.ExactHolidayMorningShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+            else if (assignment.ShiftLabel == ShiftLabel.Evening && donor.ExactHolidayEveningShiftCount.HasValue)
+            {
+                var holidayEvening = DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, donor.UserId, ShiftLabel.Evening);
+                if (holidayEvening <= donor.ExactHolidayEveningShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (assignment.ShiftLabel == ShiftLabel.Night && donor.ExactHolidayWeekendNightShiftCount.HasValue)
+        {
+            if (constraints.IsHolidayWeekendNight(assignment.Date))
+            {
+                var hwNights = solution.GetUserAllAssignments(donor.UserId)
+                    .Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Night && constraints.IsHolidayWeekendNight(a.Date));
+                if (hwNights <= donor.ExactHolidayWeekendNightShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     private static bool IsProtected(
         ShiftConstraints constraints,
         UserConstraint user,
@@ -1330,6 +1744,14 @@ public static class OvertimeBalanceGuard
         }
 
         var existing = solution.GetUserAssignments(user.UserId, date).Select(a => a.ShiftLabel).ToList();
+        if (user.HasCoupledShiftRules)
+        {
+            var requiredCoupled = user.GetRequiredCoupledShift(label);
+            if (requiredCoupled.HasValue && !existing.Contains(requiredCoupled.Value))
+            {
+                return false;
+            }
+        }
         var maxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
             ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
             : 2;
