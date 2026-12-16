@@ -32,7 +32,8 @@ public static class MaxConsecutiveWorkdayRules
             .ToHashSet();
 
     /// <summary>
-    /// روزهایی که درخواست شیفت تأییدشده دارند در سقف روز متوالی شمرده نمی‌شوند.
+    /// روزهایی که درخواست شیفت تأییدشده دارند، خودشان مشمول محدودیت سقف روز متوالی نمی‌شوند؛
+    /// اما در شمارش زنجیرهٔ روزهای متوالی برای قرار دادن شیفت‌های غیردرخواستی قبل یا بعد از آن‌ها لحاظ می‌شوند.
     /// </summary>
     public static bool IsApprovedOnWorkDay(UserConstraint user, DateTime date) =>
         user.RequiredShiftSlots.Any(s => s.Date.Date == date.Date)
@@ -109,7 +110,7 @@ public static class MaxConsecutiveWorkdayRules
             return false;
         }
 
-        var workDates = GetCountableWorkDates(solution, user);
+        var workDates = GetWorkDates(solution, user.UserId);
         var projected = ProjectedRunIfWorkDayAdded(workDates, date);
         return projected > user.MaxConsecutiveShifts;
     }
@@ -130,7 +131,7 @@ public static class MaxConsecutiveWorkdayRules
             return false;
         }
 
-        var workDates = GetCountableWorkDatesFromAssignments(assignments, user);
+        var workDates = GetWorkDatesFromAssignments(assignments);
         var projected = ProjectedRunIfWorkDayAdded(workDates, candidateDate);
         return projected > user.MaxConsecutiveShifts;
     }
@@ -243,41 +244,54 @@ public static class MaxConsecutiveWorkdayRules
 
         foreach (var user in constraints.UserConstraints.Where(u => u.ShiftType != ShiftTypes.FixedShift))
         {
-            var workDates = GetCountableWorkDates(solution, user).OrderBy(d => d).ToList();
+            var workDates = GetWorkDates(solution, user.UserId).OrderBy(d => d).ToList();
             if (workDates.Count == 0)
             {
                 continue;
             }
 
-            var runStart = workDates[0];
-            var runEnd = workDates[0];
-            var run = 1;
-            var bestStart = runStart;
-            var bestEnd = runEnd;
-            var maxRun = 1;
+            var bestStart = DateTime.MinValue;
+            var bestEnd = DateTime.MinValue;
+            var maxViolatingRun = 0;
 
-            for (var i = 1; i < workDates.Count; i++)
+            var i = 0;
+            while (i < workDates.Count)
             {
-                if ((workDates[i] - workDates[i - 1]).Days == 1)
+                var runStartIdx = i;
+                var runEndIdx = i;
+                while (runEndIdx + 1 < workDates.Count
+                       && (workDates[runEndIdx + 1] - workDates[runEndIdx]).Days == 1)
                 {
-                    run++;
-                    runEnd = workDates[i];
-                    if (run > maxRun)
+                    runEndIdx++;
+                }
+
+                var runLength = runEndIdx - runStartIdx + 1;
+                if (runLength > user.MaxConsecutiveShifts)
+                {
+                    // زنجیره‌ای که تماماً از درخواست‌های ON تأییدشده تشکیل شده باشد، نقض محسوب نمی‌شود؛
+                    // اما اگر حتی یک روز غیردرخواستی در آن باشد، سقف روزهای متوالی نقض شده است.
+                    var hasNonApprovedDay = false;
+                    for (var j = runStartIdx; j <= runEndIdx; j++)
                     {
-                        maxRun = run;
-                        bestStart = runStart;
-                        bestEnd = runEnd;
+                        if (!IsApprovedOnWorkDay(user, workDates[j]))
+                        {
+                            hasNonApprovedDay = true;
+                            break;
+                        }
+                    }
+
+                    if (hasNonApprovedDay && runLength > maxViolatingRun)
+                    {
+                        maxViolatingRun = runLength;
+                        bestStart = workDates[runStartIdx];
+                        bestEnd = workDates[runEndIdx];
                     }
                 }
-                else
-                {
-                    run = 1;
-                    runStart = workDates[i];
-                    runEnd = workDates[i];
-                }
+
+                i = runEndIdx + 1;
             }
 
-            if (maxRun <= user.MaxConsecutiveShifts)
+            if (maxViolatingRun == 0)
             {
                 continue;
             }
@@ -285,7 +299,7 @@ public static class MaxConsecutiveWorkdayRules
             var name = string.IsNullOrWhiteSpace(user.UserName) ? null : user.UserName.Trim();
             var who = name == null ? $"کاربر {user.UserId}" : $"کاربر {user.UserId} ({name})";
             violations.Add(
-                $"{who}: {maxRun} روز کار متوالی از {bestStart:yyyy-MM-dd} تا {bestEnd:yyyy-MM-dd} (سقف {user.MaxConsecutiveShifts})");
+                $"{who}: {maxViolatingRun} روز کار متوالی از {bestStart:yyyy-MM-dd} تا {bestEnd:yyyy-MM-dd} (سقف {user.MaxConsecutiveShifts})");
         }
 
         return violations;

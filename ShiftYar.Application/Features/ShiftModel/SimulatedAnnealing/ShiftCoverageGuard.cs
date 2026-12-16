@@ -1384,7 +1384,7 @@ public static class ShiftCoverageGuard
                 ? Math.Max(6, u.MaxConsecutiveShifts + 3)
                 : Math.Max(3, u.MaxConsecutiveShifts);
             var candidateDates = new List<DateTime>();
-            var userWorkDates = MaxConsecutiveWorkdayRules.GetCountableWorkDates(solution, u);
+            var userWorkDates = MaxConsecutiveWorkdayRules.GetWorkDates(solution, u.UserId);
 
             // اولویت ۱: روزهایی از توالی متوالی قبل از تاریخ هدف که کاربر واقعاً در آن‌ها شیفت دارد
             for (var offset = 1; offset <= maxOffset; offset++)
@@ -1774,16 +1774,9 @@ public static class ShiftCoverageGuard
             return false;
         }
 
-        if (constraints.HardRules.EnforceMaxConsecutiveShifts
-            && user.ShiftType != ShiftTypes.FixedShift
-            && !MaxConsecutiveWorkdayRules.IsApprovedOnWorkDay(user, date))
+        if (MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, constraints, user, date))
         {
-            var workDates = MaxConsecutiveWorkdayRules.GetCountableWorkDates(solution, user);
-            var projected = MaxConsecutiveWorkdayRules.ProjectedRunIfWorkDayAdded(workDates, date);
-            if (projected > user.MaxConsecutiveShifts)
-            {
-                return false;
-            }
+            return false;
         }
 
         if (label == ShiftLabel.Night && user.MinDaysBetweenNightShifts > 0 && !allowSoftRuleRelaxation)

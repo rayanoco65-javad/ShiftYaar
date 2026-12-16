@@ -231,7 +231,7 @@ public class MaxConsecutiveWorkdayRulesTests
     }
 
     [Fact]
-    public void WouldExceed_IgnoresApprovedOnDays_WhenCheckingNeighbors()
+    public void WouldExceed_CountsApprovedOnDays_WhenCheckingNonRequestedNeighbors()
     {
         var start = new DateTime(2026, 8, 23);
         var user = MakeUser(1);
@@ -249,10 +249,115 @@ public class MaxConsecutiveWorkdayRulesTests
 
         var constraints = BuildConstraints(start, user);
 
-        Assert.False(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
+        Assert.True(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
             solution, constraints, user, start.AddDays(2)));
+        Assert.True(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
+            solution, constraints, user, start.AddDays(-1)));
         Assert.False(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
             solution, constraints, user, start.AddDays(1)));
+    }
+
+    [Fact]
+    public void WouldExceed_BlocksNonRequestedDayBeforeOrAfterTwoApprovedOnDays_WhenMaxIsTwo()
+    {
+        var start = new DateTime(2026, 8, 23);
+        var user = MakeUser(1);
+        user.MaxConsecutiveShifts = 2;
+        user.RequiredShiftSlots.Add(new ShiftSlotConstraint
+        {
+            Date = start.AddDays(1),
+            ShiftLabel = ShiftLabel.Morning,
+            ShiftId = 1
+        });
+        user.RequiredShiftSlots.Add(new ShiftSlotConstraint
+        {
+            Date = start.AddDays(2),
+            ShiftLabel = ShiftLabel.Morning,
+            ShiftId = 1
+        });
+
+        var solution = new ShiftSolution();
+        solution.AddAssignment(user.UserId, 1, start.AddDays(1), ShiftLabel.Morning, false);
+        solution.AddAssignment(user.UserId, 1, start.AddDays(2), ShiftLabel.Morning, false);
+
+        var constraints = BuildConstraints(start, user);
+
+        Assert.True(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
+            solution, constraints, user, start));
+        Assert.True(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
+            solution, constraints, user, start.AddDays(3)));
+        Assert.False(MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
+            solution, constraints, user, start.AddDays(4)));
+    }
+
+    [Fact]
+    public void GetViolations_ReportsViolation_WhenNonRequestedDayExtendsApprovedOnRunPastMax()
+    {
+        var start = new DateTime(2026, 9, 17);
+        var user = MakeUser(14);
+        user.MaxConsecutiveShifts = 2;
+        user.RequiredShiftSlots.Add(new ShiftSlotConstraint
+        {
+            Date = start,
+            ShiftLabel = ShiftLabel.Evening,
+            ShiftId = 2
+        });
+        user.RequiredShiftSlots.Add(new ShiftSlotConstraint
+        {
+            Date = start.AddDays(1),
+            ShiftLabel = ShiftLabel.Evening,
+            ShiftId = 2
+        });
+
+        var solution = new ShiftSolution();
+        solution.AddAssignment(user.UserId, 2, start, ShiftLabel.Evening, false);
+        solution.AddAssignment(user.UserId, 2, start.AddDays(1), ShiftLabel.Evening, false);
+        solution.AddAssignment(user.UserId, 1, start.AddDays(2), ShiftLabel.Morning, false);
+
+        var constraints = new ShiftConstraints
+        {
+            StartDate = start,
+            EndDate = start.AddDays(4),
+            UserConstraints = [user],
+            HardRules = new HardRuleSet { EnforceMaxConsecutiveShifts = true }
+        };
+
+        var violations = MaxConsecutiveWorkdayRules.GetViolations(solution, constraints);
+        Assert.Single(violations);
+    }
+
+    [Fact]
+    public void MaxConsecutiveWorkdayGuard_RemovesNonRequestedDayAdjacentToApprovedOn_PreservesApprovedOn()
+    {
+        var start = new DateTime(2026, 8, 23);
+        var user = MakeUser(1);
+        user.MaxConsecutiveShifts = 2;
+        user.RequiredShiftSlots.Add(new ShiftSlotConstraint
+        {
+            Date = start.AddDays(1),
+            ShiftLabel = ShiftLabel.Evening,
+            ShiftId = 2
+        });
+        user.RequiredShiftSlots.Add(new ShiftSlotConstraint
+        {
+            Date = start.AddDays(2),
+            ShiftLabel = ShiftLabel.Evening,
+            ShiftId = 2
+        });
+
+        var solution = new ShiftSolution();
+        solution.AddAssignment(user.UserId, 1, start, ShiftLabel.Morning, false);
+        solution.AddAssignment(user.UserId, 2, start.AddDays(1), ShiftLabel.Evening, false);
+        solution.AddAssignment(user.UserId, 2, start.AddDays(2), ShiftLabel.Evening, false);
+
+        var constraints = BuildConstraints(start, user);
+
+        MaxConsecutiveWorkdayGuard.Enforce(solution, constraints);
+
+        Assert.False(solution.HasAssignment(user.UserId, 1, start));
+        Assert.True(solution.HasAssignment(user.UserId, 2, start.AddDays(1)));
+        Assert.True(solution.HasAssignment(user.UserId, 2, start.AddDays(2)));
+        Assert.Empty(MaxConsecutiveWorkdayRules.GetViolations(solution, constraints));
     }
 
     private static ShiftConstraints BuildConstraints(DateTime start, UserConstraint user, int days = 14) =>

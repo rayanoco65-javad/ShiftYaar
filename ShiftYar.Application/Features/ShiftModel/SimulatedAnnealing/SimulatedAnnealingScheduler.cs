@@ -1259,7 +1259,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             double penalty = 0;
             foreach (var user in _constraints.UserConstraints.Where(u => u.ShiftType != ShiftTypes.FixedShift))
             {
-                var workDates = MaxConsecutiveWorkdayRules.GetCountableWorkDates(solution, user)
+                var workDates = MaxConsecutiveWorkdayRules.GetWorkDates(solution, user.UserId)
                     .OrderBy(d => d)
                     .ToList();
                 if (workDates.Count == 0)

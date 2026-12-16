@@ -40,7 +40,7 @@ public static class MaxConsecutiveWorkdayGuard
         var max = Math.Max(1, user.MaxConsecutiveShifts);
         for (var pass = 0; pass < 16; pass++)
         {
-            var workDates = MaxConsecutiveWorkdayRules.GetCountableWorkDates(solution, user)
+            var workDates = MaxConsecutiveWorkdayRules.GetWorkDates(solution, user.UserId)
                 .OrderBy(d => d)
                 .ToList();
             if (workDates.Count == 0)
