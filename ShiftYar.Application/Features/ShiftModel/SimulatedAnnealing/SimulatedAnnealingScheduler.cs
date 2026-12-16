@@ -1990,6 +1990,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             }
             HolidayMorningEveningFairnessGuard.Enforce(solution, _constraints);
             HolidayQuotaRules.EnforceZeroQuotaGuarantees(solution, _constraints);
+            ExactDayShiftQuotaGuard.EnforceAll(solution, _constraints);
             if (ShiftResponsibilityRules.IsApplicable(_constraints))
             {
                 ShiftResponsibilityRules.RepairResponsibilityDeficits(solution, _constraints);
