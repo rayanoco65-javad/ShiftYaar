@@ -69,6 +69,7 @@ public static class ExactNightQuotaGuard
         var nightShift = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftLabel == ShiftYar.Domain.Enums.ShiftModel.ShiftEnums.ShiftLabel.Night);
         if (nightShift == null) return;
 
+        var clearedDaySlots = new List<(int ShiftId, DateTime Date, int SpecialtyId)>();
         for (var pass = 0; pass < 8; pass++)
         {
             var candidateUsers = constraints.UserConstraints
@@ -88,7 +89,7 @@ public static class ExactNightQuotaGuard
                     constraints.StartDate,
                     constraints.EndDate);
 
-                ImproveNightSpread(solution, constraints, user, nightShift);
+                ImproveNightSpread(solution, constraints, user, nightShift, clearedDaySlots);
 
                 var afterPen = CalculateSpreadPenalty(
                     GetNights(solution, user.UserId).Select(a => a.Date).ToList(),
@@ -104,6 +105,62 @@ public static class ExactNightQuotaGuard
             if (!improvedAny)
             {
                 break;
+            }
+        }
+
+        if (clearedDaySlots.Count > 0)
+        {
+            RefillClearedDaySlots(solution, constraints, clearedDaySlots);
+        }
+    }
+
+    private static void RefillClearedDaySlots(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        List<(int ShiftId, DateTime Date, int SpecialtyId)> clearedDaySlots)
+    {
+        foreach (var slot in clearedDaySlots.Distinct())
+        {
+            var shiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftId == slot.ShiftId);
+            if (shiftReq == null)
+            {
+                continue;
+            }
+
+            var specReq = shiftReq.SpecialtyRequirements.FirstOrDefault(s => s.SpecialtyId == slot.SpecialtyId);
+            if (specReq == null)
+            {
+                continue;
+            }
+
+            var isHoliday = constraints.IsHoliday(slot.Date);
+            var reqCount = specReq.ForDay(isHoliday).RequiredTotalCount;
+            var totalReqCount = shiftReq.SpecialtyRequirements.Sum(s => s.ForDay(isHoliday).RequiredTotalCount);
+
+            while (true)
+            {
+                var currentAll = solution.GetShiftAssignments(slot.ShiftId, slot.Date).Count(a => !a.IsOnCall);
+                var currentSpec = solution.GetShiftAssignments(slot.ShiftId, slot.Date)
+                    .Count(a => !a.IsOnCall && GetSpecialty(constraints, a.UserId) == slot.SpecialtyId);
+
+                if (currentSpec >= reqCount || currentAll >= totalReqCount)
+                {
+                    break;
+                }
+
+                var candidate = constraints.UserConstraints
+                    .Where(u => u.IsActive && u.ShiftType != ShiftTypes.FixedShift && u.SpecialtyId == slot.SpecialtyId)
+                    .Where(u => !solution.HasAssignment(u.UserId, slot.ShiftId, slot.Date))
+                    .Where(u => ShiftCoverageGuard.CanAcceptShift(solution, constraints, u, slot.Date, shiftReq.ShiftLabel))
+                    .OrderBy(u => solution.GetUserAllAssignments(u.UserId).Count(a => !a.IsOnCall))
+                    .FirstOrDefault();
+
+                if (candidate == null)
+                {
+                    break;
+                }
+
+                solution.AddAssignment(candidate.UserId, slot.ShiftId, slot.Date, shiftReq.ShiftLabel, isOnCall: false);
             }
         }
     }
@@ -1961,10 +2018,11 @@ public static class ExactNightQuotaGuard
             needed * 4,
             minGap);
 
-        // اگر spread کافی نبود، همه تاریخ‌های مجاز را هم امتحان کن
+        // اگر spread کافی نبود، همه تاریخ‌های مجاز را هم امتحان کن؛ تاریخ‌هایی که تداخل صبح/عصر پاک نمی‌کنند اولویت دارند
         var dates = candidateDates
             .Concat(AllCandidateDates(constraints, holidayOnly))
             .Distinct()
+            .OrderBy(d => GetClearableConflictingForNight(solution, constraints, user, d).Count)
             .ToList();
 
         foreach (var date in dates)
@@ -2697,11 +2755,105 @@ public static class ExactNightQuotaGuard
         }
     }
 
-    private static IEnumerable<SaShiftAssignment> AssignmentsIgnoringClearableForNight(
+    private static List<SaShiftAssignment> GetClearableConflictingForNight(
         ShiftSolution solution,
         ShiftConstraints constraints,
         UserConstraint user,
         DateTime nightDate)
+    {
+        var day = nightDate.Date;
+        var next = day.AddDays(1);
+        var prev = day.AddDays(-1);
+        var maxPerDay = GetMaxShiftsPerDay(constraints);
+        var canKeepSameDayMorning = maxPerDay >= 2
+                                    && ShiftEligibilityResolver.SupportsMorningNightCombo(user)
+                                    && ShiftEligibilityResolver.MayTakeLabelOnDate(user, ShiftLabel.Morning, day);
+        var allowEveningAfterNight = user.ResolveAllowEveningAfterNightShift(constraints.HardRules.AllowEveningAfterNightShift);
+        var allowNightAfterNight = user.ResolveAllowNightShiftAfterNightShift(constraints.HardRules.AllowNightShiftAfterNightShift);
+
+        return solution.GetUserAllAssignments(user.UserId)
+            .Where(a => !a.IsOnCall && !IsProtected(constraints, user.UserId, a))
+            .Where(a =>
+                (a.Date.Date == day && a.ShiftLabel == ShiftLabel.Evening)
+                || (a.Date.Date == day && a.ShiftLabel == ShiftLabel.Morning && !canKeepSameDayMorning)
+                || (a.Date.Date == next && (a.ShiftLabel == ShiftLabel.Morning
+                                            || (a.ShiftLabel == ShiftLabel.Evening && !allowEveningAfterNight)
+                                            || (a.ShiftLabel == ShiftLabel.Night && !allowNightAfterNight)))
+                || (a.Date.Date == prev && a.ShiftLabel == ShiftLabel.Evening && !allowEveningAfterNight))
+            .ToList();
+    }
+
+    private static bool CanClearConflictingForNightSafely(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        DateTime nightDate)
+    {
+        var toClear = GetClearableConflictingForNight(solution, constraints, user, nightDate);
+        if (toClear.Count == 0)
+        {
+            return true;
+        }
+
+        if (toClear.Any(a => a.ShiftLabel == ShiftLabel.Night))
+        {
+            return false;
+        }
+
+        if (toClear.Any(a => ShiftManagerRules.IsCriticalForManagerMix(constraints, solution, a)))
+        {
+            return false;
+        }
+
+        if (user.ExactMorningShiftCount.HasValue)
+        {
+            var remainingMorning = solution.GetUserAllAssignments(user.UserId)
+                .Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning && !toClear.Contains(a));
+            if (remainingMorning < user.ExactMorningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (user.ExactEveningShiftCount.HasValue)
+        {
+            var remainingEvening = solution.GetUserAllAssignments(user.UserId)
+                .Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Evening && !toClear.Contains(a));
+            if (remainingEvening < user.ExactEveningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (user.ExactHolidayMorningShiftCount.HasValue)
+        {
+            var remainingHolMorning = solution.GetUserAllAssignments(user.UserId)
+                .Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning && constraints.IsHoliday(a.Date) && !toClear.Contains(a));
+            if (remainingHolMorning < user.ExactHolidayMorningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (user.ExactHolidayEveningShiftCount.HasValue)
+        {
+            var remainingHolEvening = solution.GetUserAllAssignments(user.UserId)
+                .Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Evening && constraints.IsHoliday(a.Date) && !toClear.Contains(a));
+            if (remainingHolEvening < user.ExactHolidayEveningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static IEnumerable<SaShiftAssignment> AssignmentsIgnoringClearableForNight(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        DateTime nightDate,
+        DateTime? excludingNightDate = null)
     {
         var day = nightDate.Date;
         var next = day.AddDays(1);
@@ -2718,6 +2870,11 @@ public static class ExactNightQuotaGuard
                 if (a.IsOnCall)
                 {
                     return true;
+                }
+
+                if (excludingNightDate.HasValue && a.Date.Date == excludingNightDate.Value.Date && a.ShiftLabel == ShiftLabel.Night)
+                {
+                    return false;
                 }
 
                 if (a.Date.Date == day && a.ShiftLabel == ShiftLabel.Evening && !IsProtected(constraints, user.UserId, a))
@@ -2749,15 +2906,17 @@ public static class ExactNightQuotaGuard
         ShiftConstraints constraints,
         UserConstraint user,
         ShiftRequirement nightShift,
-        DateTime date)
+        DateTime date,
+        DateTime? excludingNightDate = null)
     {
-        var existingWithoutClearable = AssignmentsIgnoringClearableForNight(solution, constraints, user, date);
+        var existingWithoutClearable = AssignmentsIgnoringClearableForNight(solution, constraints, user, date, excludingNightDate);
 
         if (AdjacentShiftRestRules.WouldConflict(
                 existingWithoutClearable,
                 date,
                 ShiftLabel.Night,
-                constraints))
+                constraints,
+                userId: user.UserId))
         {
             return false;
         }
@@ -2774,6 +2933,11 @@ public static class ExactNightQuotaGuard
                     return true;
                 }
 
+                if (excludingNightDate.HasValue && a.Date.Date == excludingNightDate.Value.Date && a.ShiftLabel == ShiftLabel.Night)
+                {
+                    return false;
+                }
+
                 if (a.Date.Date == date.Date && a.ShiftLabel == ShiftLabel.Evening && !IsProtected(constraints, user.UserId, a))
                 {
                     return false;
@@ -2788,7 +2952,7 @@ public static class ExactNightQuotaGuard
             })
             .Select(a => a.ShiftLabel);
         if (!DailyAssignmentRules.CanAddShift(labels, ShiftLabel.Night, maxPerDay)
-            || !ShiftEligibilityResolver.IsAssignmentAllowed(user, labels, ShiftLabel.Night, maxPerDay, date: date))
+            || !ShiftEligibilityResolver.IsAssignmentAllowed(user, labels, ShiftLabel.Night, maxPerDay, date: date, rangeStartDate: constraints.StartDate))
         {
             return false;
         }
@@ -2834,13 +2998,14 @@ public static class ExactNightQuotaGuard
     }
 
     /// <summary>
-    /// جابه‌جایی شب‌های موجود به تاریخ‌های خلوت‌تر بدون خالی گذاشتن ظرفیت (در صورت نیاز swap).
+    /// جابه‌جایی شب‌های موجود به تاریخ‌های خلوت‌تر بدون خالی گذاشتن ظرفیت (در صورت نیاز swap و آزادسازی تداخل‌های غیرمحافظت‌شده).
     /// </summary>
     private static void ImproveNightSpread(
         ShiftSolution solution,
         ShiftConstraints constraints,
         UserConstraint user,
-        ShiftRequirement nightShift)
+        ShiftRequirement nightShift,
+        List<(int ShiftId, DateTime Date, int SpecialtyId)> clearedDaySlots)
     {
         var minGap = ResolveNightSpacingGap(constraints, user);
 
@@ -2864,6 +3029,7 @@ public static class ExactNightQuotaGuard
             SaShiftAssignment? bestFrom = null;
             DateTime? bestTo = null;
             int? swapUserId = null;
+            var bestRequiresClearing = false;
             var bestCombinedDelta = 0.0;
 
             foreach (var night in nights)
@@ -2890,8 +3056,28 @@ public static class ExactNightQuotaGuard
                         }
                     }
 
+                    if (user.ExactHolidayShiftCount.HasValue)
+                    {
+                        var fromHol = constraints.IsHolidayWeekendNight(night.Date) || constraints.IsHoliday(night.Date);
+                        var toHol = constraints.IsHolidayWeekendNight(target) || constraints.IsHoliday(target);
+                        if (fromHol != toHol)
+                        {
+                            var totalHol = HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, user.UserId);
+                            var projectedHol = totalHol - (fromHol ? 1 : 0) + (toHol ? 1 : 0);
+                            if (projectedHol < user.ExactHolidayShiftCount.Value)
+                            {
+                                continue;
+                            }
+                        }
+                    }
+
                     var projectedDates = currentDates.Where(d => d != night.Date.Date).Append(target).ToList();
                     if (projectedDates.Where(d => d != target).Any(d => Math.Abs((d - target).Days) <= minGap))
+                    {
+                        continue;
+                    }
+
+                    if (WouldBlockRequiredHolidayMorning(solution, constraints, user, target))
                     {
                         continue;
                     }
@@ -2915,6 +3101,7 @@ public static class ExactNightQuotaGuard
                             bestFrom = night;
                             bestTo = target;
                             swapUserId = null;
+                            bestRequiresClearing = false;
                         }
                         continue;
                     }
@@ -2930,7 +3117,7 @@ public static class ExactNightQuotaGuard
                     foreach (var occupant in occupants)
                     {
                         var other = constraints.UserConstraints.FirstOrDefault(u => u.UserId == occupant.UserId);
-                        if (other == null)
+                        if (other == null || other.ShiftType == ShiftTypes.FixedShift)
                         {
                             continue;
                         }
@@ -2961,18 +3148,26 @@ public static class ExactNightQuotaGuard
                             }
                         }
 
+                        if (other.ExactHolidayShiftCount.HasValue)
+                        {
+                            var toHol = constraints.IsHolidayWeekendNight(target) || constraints.IsHoliday(target);
+                            var fromHol = constraints.IsHolidayWeekendNight(night.Date) || constraints.IsHoliday(night.Date);
+                            if (toHol && !fromHol)
+                            {
+                                var otherTotalHol = HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, other.UserId);
+                                if (otherTotalHol <= other.ExactHolidayShiftCount.Value)
+                                {
+                                    continue;
+                                }
+                            }
+                        }
+
                         if (!HasSpecialtyCapacityIgnoring(solution, constraints, nightShift, target, user.SpecialtyId, other.UserId)
                             || !HasSpecialtyCapacityIgnoring(solution, constraints, nightShift, night.Date.Date, other.SpecialtyId, user.UserId))
                         {
                             continue;
                         }
 
-                        if (!CanSwapNight(solution, constraints, user, other, night.Date.Date, target, nightShift, minGap))
-                        {
-                            continue;
-                        }
-
-                        // بررسی تعادل جریمه پخش شب برای هر دو نفر: مجموع جریمه باید بهبود یابد
                         var otherNightsList = solution.GetUserAllAssignments(other.UserId)
                             .Where(a => a.ShiftLabel == ShiftLabel.Night && !a.IsOnCall)
                             .Select(a => a.Date.Date)
@@ -2981,9 +3176,28 @@ public static class ExactNightQuotaGuard
                         {
                             continue;
                         }
+
+                        if (WouldBlockRequiredHolidayMorning(solution, constraints, other, night.Date.Date))
+                        {
+                            continue;
+                        }
+
+                        var directSwapOk = CanSwapNight(solution, constraints, user, other, night.Date.Date, target, nightShift, minGap);
+                        var clearingSwapOk = !directSwapOk
+                            && CanSwapNightWithClearing(solution, constraints, user, other, night.Date.Date, target, nightShift, minGap);
+
+                        if (!directSwapOk && !clearingSwapOk)
+                        {
+                            continue;
+                        }
+
                         var otherProjNights = otherNightsList.Where(d => d != target).Append(night.Date.Date).ToList();
-                        var otherCurrentPen = CalculateSpreadPenalty(otherNightsList, constraints.StartDate, constraints.EndDate);
-                        var otherProjPen = CalculateSpreadPenalty(otherProjNights, constraints.StartDate, constraints.EndDate);
+                        var otherCurrentPen = otherNightsList.Count >= 2
+                            ? CalculateSpreadPenalty(otherNightsList, constraints.StartDate, constraints.EndDate)
+                            : 0.0;
+                        var otherProjPen = otherProjNights.Count >= 2
+                            ? CalculateSpreadPenalty(otherProjNights, constraints.StartDate, constraints.EndDate)
+                            : 0.0;
 
                         var otherDelta = otherProjPen - otherCurrentPen;
                         var combinedDelta = userDelta + otherDelta;
@@ -3005,19 +3219,24 @@ public static class ExactNightQuotaGuard
                             continue;
                         }
 
-                        if (otherDelta > 50.0 || combinedDelta >= bestCombinedDelta - 0.01)
+                        if (otherDelta > 120.0 || combinedDelta >= -0.01)
                         {
                             continue;
                         }
 
+                        var isBetter = combinedDelta < bestCombinedDelta - 0.01
+                            || (Math.Abs(combinedDelta - bestCombinedDelta) <= 0.01 && !clearingSwapOk && bestRequiresClearing);
+                        if (!isBetter)
+                        {
+                            continue;
+                        }
 
                         bestCombinedDelta = combinedDelta;
                         bestFrom = night;
                         bestTo = target;
                         swapUserId = other.UserId;
-                        break;
+                        bestRequiresClearing = clearingSwapOk;
                     }
-
                 }
             }
 
@@ -3032,8 +3251,23 @@ public static class ExactNightQuotaGuard
 
             if (swapUserId.HasValue)
             {
+                var other = constraints.UserConstraints.First(u => u.UserId == swapUserId.Value);
+                var clearedUserAsgs = bestRequiresClearing
+                    ? GetClearableConflictingForNight(solution, constraints, user, toDate)
+                    : new List<SaShiftAssignment>();
+                var clearedOtherAsgs = bestRequiresClearing
+                    ? GetClearableConflictingForNight(solution, constraints, other, fromDate)
+                    : new List<SaShiftAssignment>();
+
                 var userWasSkeleton = solution.TryGetAssignment(user.UserId, nightShift.ShiftId, fromDate, out var userFromAss) && userFromAss.IsSkeleton;
                 var swapWasSkeleton = solution.TryGetAssignment(swapUserId.Value, nightShift.ShiftId, toDate, out var swapToAss) && swapToAss.IsSkeleton;
+
+                if (bestRequiresClearing)
+                {
+                    ClearConflictingForNight(solution, constraints, user, toDate);
+                    ClearConflictingForNight(solution, constraints, other, fromDate);
+                }
+
                 solution.UnlockSkeletonAssignment(user.UserId, nightShift.ShiftId, fromDate);
                 solution.UnlockSkeletonAssignment(swapUserId.Value, nightShift.ShiftId, toDate);
                 solution.RemoveAssignment(user.UserId, nightShift.ShiftId, fromDate, force: true);
@@ -3051,6 +3285,62 @@ public static class ExactNightQuotaGuard
                     solution.RemoveAssignment(swapUserId.Value, nightShift.ShiftId, fromDate, force: true);
                     solution.AddAssignment(user.UserId, nightShift.ShiftId, fromDate, ShiftLabel.Night, false, isSkeleton: userWasSkeleton);
                     solution.AddAssignment(swapUserId.Value, nightShift.ShiftId, toDate, ShiftLabel.Night, false, isSkeleton: swapWasSkeleton);
+
+                    foreach (var cleared in clearedUserAsgs.Concat(clearedOtherAsgs))
+                    {
+                        solution.AddAssignment(cleared.UserId, cleared.ShiftId, cleared.Date, cleared.ShiftLabel, cleared.IsOnCall, isSkeleton: cleared.IsSkeleton);
+                    }
+                }
+                else
+                {
+                    var morningShift = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftLabel == ShiftLabel.Morning);
+                    if (morningShift != null)
+                    {
+                        if (user.NightRequiresMorning)
+                        {
+                            var oldMorning = solution.GetUserAssignments(user.UserId, fromDate)
+                                .FirstOrDefault(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning && !IsProtected(constraints, user.UserId, a));
+                            var canDropOldMorning = oldMorning != null
+                                && (!user.ExactHolidayMorningShiftCount.HasValue
+                                    || !constraints.IsHoliday(fromDate)
+                                    || solution.GetUserAllAssignments(user.UserId).Count(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning && constraints.IsHoliday(a.Date)) > user.ExactHolidayMorningShiftCount.Value);
+                            if (canDropOldMorning && oldMorning != null)
+                            {
+                                solution.UnlockSkeletonAssignment(user.UserId, oldMorning.ShiftId, fromDate);
+                                solution.RemoveAssignment(user.UserId, oldMorning.ShiftId, fromDate, force: true);
+                                clearedDaySlots.Add((oldMorning.ShiftId, fromDate, user.SpecialtyId));
+                            }
+                            if (!solution.GetUserAssignments(user.UserId, toDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning))
+                            {
+                                solution.AddAssignment(user.UserId, morningShift.ShiftId, toDate, ShiftLabel.Morning, isOnCall: false);
+                            }
+                        }
+
+                        if (other.NightRequiresMorning)
+                        {
+                            var oldMorning = solution.GetUserAssignments(other.UserId, toDate)
+                                .FirstOrDefault(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning && !IsProtected(constraints, other.UserId, a));
+                            if (oldMorning != null)
+                            {
+                                solution.UnlockSkeletonAssignment(other.UserId, oldMorning.ShiftId, toDate);
+                                solution.RemoveAssignment(other.UserId, oldMorning.ShiftId, toDate, force: true);
+                                clearedDaySlots.Add((oldMorning.ShiftId, toDate, other.SpecialtyId));
+                            }
+                            if (!solution.GetUserAssignments(other.UserId, fromDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning))
+                            {
+                                solution.AddAssignment(other.UserId, morningShift.ShiftId, fromDate, ShiftLabel.Morning, isOnCall: false);
+                            }
+                        }
+                    }
+
+                    foreach (var cleared in clearedUserAsgs)
+                    {
+                        clearedDaySlots.Add((cleared.ShiftId, cleared.Date.Date, user.SpecialtyId));
+                    }
+                    foreach (var cleared in clearedOtherAsgs)
+                    {
+                        clearedDaySlots.Add((cleared.ShiftId, cleared.Date.Date, other.SpecialtyId));
+                    }
                 }
             }
             else
@@ -3070,6 +3360,67 @@ public static class ExactNightQuotaGuard
                 }
             }
         }
+    }
+
+    private static bool CanSwapNightWithClearing(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        UserConstraint other,
+        DateTime userFrom,
+        DateTime userTo,
+        ShiftRequirement nightShift,
+        int minGap)
+    {
+        if (other.UnavailableDates.Any(d => d.Date == userFrom) ||
+            user.UnavailableDates.Any(d => d.Date == userTo))
+        {
+            return false;
+        }
+
+        if (other.UnavailableShiftSlots.Any(s => s.Date.Date == userFrom && s.ShiftLabel == ShiftLabel.Night) ||
+            user.UnavailableShiftSlots.Any(s => s.Date.Date == userTo && s.ShiftLabel == ShiftLabel.Night))
+        {
+            return false;
+        }
+
+        var userOtherNights = GetNights(solution, user.UserId)
+            .Where(a => a.Date.Date != userFrom)
+            .Select(a => a.Date.Date);
+        if (userOtherNights.Any(d => Math.Abs((d - userTo).Days) <= minGap))
+        {
+            return false;
+        }
+
+        var otherMinGap = ResolveNightSpacingGap(constraints, other);
+        var otherOtherNights = GetNights(solution, other.UserId)
+            .Where(a => a.Date.Date != userTo)
+            .Select(a => a.Date.Date);
+        if (otherOtherNights.Any(d => Math.Abs((d - userFrom).Days) <= otherMinGap))
+        {
+            return false;
+        }
+
+        if (!ShiftEligibilityResolver.MayEverTakeLabel(other, ShiftLabel.Night)
+            || !ShiftEligibilityResolver.MayEverTakeLabel(user, ShiftLabel.Night))
+        {
+            return false;
+        }
+
+        if (!CanClearConflictingForNightSafely(solution, constraints, user, userTo)
+            || !CanClearConflictingForNightSafely(solution, constraints, other, userFrom))
+        {
+            return false;
+        }
+
+        if (!HasCoupledMorningSupportForNight(solution, constraints, user, userTo)
+            || !HasCoupledMorningSupportForNight(solution, constraints, other, userFrom))
+        {
+            return false;
+        }
+
+        return CanAcceptNightAfterClearing(solution, constraints, user, nightShift, userTo, excludingNightDate: userFrom)
+               && CanAcceptNightAfterClearing(solution, constraints, other, nightShift, userFrom, excludingNightDate: userTo);
     }
 
     private static bool CanSwapNight(
@@ -3147,8 +3498,54 @@ public static class ExactNightQuotaGuard
             return false;
         }
 
+        if (!HasCoupledMorningSupportForNight(solution, constraints, user, userTo)
+            || !HasCoupledMorningSupportForNight(solution, constraints, other, userFrom))
+        {
+            return false;
+        }
+
         return ShiftEligibilityResolver.MayEverTakeLabel(other, ShiftLabel.Night)
                && ShiftEligibilityResolver.MayEverTakeLabel(user, ShiftLabel.Night);
+    }
+
+    private static bool WouldBlockRequiredHolidayMorning(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        DateTime candidateNightDate)
+    {
+        if (!user.ExactHolidayMorningShiftCount.HasValue || user.ExactHolidayMorningShiftCount.Value <= 0)
+        {
+            return false;
+        }
+
+        var nextDay = candidateNightDate.Date.AddDays(1);
+        if (!constraints.IsHoliday(nextDay))
+        {
+            return false;
+        }
+
+        var otherHolidayMornings = solution.GetUserAllAssignments(user.UserId)
+            .Count(a => !a.IsOnCall
+                        && a.ShiftLabel == ShiftLabel.Morning
+                        && constraints.IsHoliday(a.Date)
+                        && a.Date.Date != nextDay);
+        return otherHolidayMornings < user.ExactHolidayMorningShiftCount.Value;
+    }
+
+    private static bool HasCoupledMorningSupportForNight(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        DateTime nightDate)
+    {
+        if (!user.NightRequiresMorning)
+        {
+            return true;
+        }
+
+        return solution.GetUserAssignments(user.UserId, nightDate)
+            .Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning);
     }
 
     public static List<DateTime> PickSpreadDates(
@@ -3519,11 +3916,25 @@ public static class ExactNightQuotaGuard
             // جریمه مضاعف برای فاصله‌های بسیار کم (مثلاً فقط ۱ روز استراحت بین دو شب) وقتی امکان پخش هست
             if (gap <= 2 && idealGap >= 3.5)
             {
-                penalty += 60.0;
+                penalty += 100.0;
             }
             else if (gap <= 3 && idealGap >= 5.0)
             {
-                penalty += 25.0;
+                penalty += 40.0;
+            }
+        }
+
+        // جریمه شدید برای تجمع ۳ شیفت شب یا بیشتر در یک پنجره ۷ روزه (مثلاً هفته آخر)
+        if (idealGap >= 4.0 && ordered.Count >= 3)
+        {
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var windowEnd = ordered[i].AddDays(6);
+                var countInWindow = ordered.Count(d => d >= ordered[i] && d <= windowEnd);
+                if (countInWindow >= 3)
+                {
+                    penalty += (countInWindow - 2) * 150.0;
+                }
             }
         }
 

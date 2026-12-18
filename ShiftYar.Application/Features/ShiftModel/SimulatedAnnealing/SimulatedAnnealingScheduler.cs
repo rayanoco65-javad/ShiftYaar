@@ -261,6 +261,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                 ShiftCoverageGuard.ForceFillAllMissingCoverage(bestSolution, _constraints);
                 ShiftCoverageGuard.StripExcessCoverage(bestSolution, _constraints);
             }
+            ExactNightQuotaGuard.OptimizeSpread(bestSolution, _constraints);
             if (ShiftResponsibilityRules.IsApplicable(_constraints))
             {
                 ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(bestSolution, _constraints);
@@ -973,13 +974,12 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     penalty += Math.Max(0, user.ExactHolidayWeekendNightShiftCount.Value - holidayNights) * 150;
                 }
 
-                if (nights.Count >= 2 &&
-                    (user.HasExactNightQuota || user.ExactHolidayWeekendNightShiftCount.HasValue))
+                if (nights.Count >= 2 && user.IsActive && user.ShiftType != ShiftTypes.FixedShift)
                 {
                     penalty += ExactNightQuotaGuard.CalculateSpreadPenalty(
                         nights.Select(a => a.Date).ToList(),
                         _constraints.StartDate,
-                        _constraints.EndDate) * 0.5;
+                        _constraints.EndDate) * 1.5;
                 }
             }
 

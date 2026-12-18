@@ -317,7 +317,16 @@ public static class OvertimeBalanceGuard
                                              && !AdjacentShiftRestRules.WouldConflict(receiverAsgsWithNewDay, d, ShiftLabel.Night, constraints)
                                              && !MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(receiverAsgsWithNewDay, receiver, d, constraints.HardRules.EnforceMaxConsecutiveShifts);
                                     })
-                                    .OrderByDescending(d => d)
+                                    .OrderBy(d =>
+                                    {
+                                        var projectedNights = receiverAsgsWithNewDay
+                                            .Where(a => a.ShiftLabel == ShiftLabel.Night && !a.IsOnCall)
+                                            .Select(a => a.Date.Date)
+                                            .Append(d)
+                                            .ToList();
+                                        return ExactNightQuotaGuard.CalculateSpreadPenalty(projectedNights, constraints.StartDate, constraints.EndDate);
+                                    })
+                                    .ThenByDescending(d => d)
                                     .ToList();
 
                                 LogAction?.Invoke($"    DayDonor={dayDonor.UserName}, shift={dayShiftAsg.ShiftLabel}: {candidateTargetDates.Count} target dates: [{string.Join(",", candidateTargetDates.Select(d=>d.Day))}]");

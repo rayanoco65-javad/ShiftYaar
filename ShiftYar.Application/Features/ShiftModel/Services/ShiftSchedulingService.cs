@@ -1191,6 +1191,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         scheduler.RefreshSolutionViolations(candidateSolution);
                     }
                     OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+                    ExactNightQuotaGuard.OptimizeSpread(candidateSolution, constraints);
+                    if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+                    {
+                        ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                    }
                     if (ShiftResponsibilityRules.IsApplicable(constraints))
                     {
                         ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
@@ -4146,6 +4151,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         scheduler.RefreshSolutionViolations(candidateSolution);
                     }
                     OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+                    ExactNightQuotaGuard.OptimizeSpread(candidateSolution, constraints);
+                    if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+                    {
+                        ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                    }
                     if (ShiftResponsibilityRules.IsApplicable(constraints))
                     {
                         ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);

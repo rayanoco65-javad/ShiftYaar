@@ -928,6 +928,108 @@ public class ExactNightQuotaTests
         Assert.True(nights >= 9, $"Expected >= 9 nights despite consecutive cap, got {nights}");
     }
 
+    [Fact]
+    public void OptimizeSpread_UnclustersLastWeekNights_EvenWhenDayShiftsBlockDirectSwap()
+    {
+        var start = new DateTime(2026, 12, 22);
+        var end = start.AddDays(29); // 30 days (Dey 1405)
+        var users = Enumerable.Range(1, 6).Select(id => MakeUser(id, exactNights: 5, exactHolidayNights: null)).ToList();
+        foreach (var u in users)
+        {
+            u.MinRestDaysBetweenShifts = 1;
+        }
+
+        // User 6 has requested nights that must stay fixed
+        users[5].RequiredShiftSlots.Add(new ShiftSlotConstraint { Date = start.AddDays(2), ShiftLabel = ShiftLabel.Night });
+        users[5].RequiredShiftSlots.Add(new ShiftSlotConstraint { Date = start.AddDays(9), ShiftLabel = ShiftLabel.Night });
+
+        var constraints = new ShiftConstraints
+        {
+            StartDate = start,
+            EndDate = end,
+            UserConstraints = users,
+            ShiftRequirements =
+            [
+                Shift(1, ShiftLabel.Morning),
+                Shift(2, ShiftLabel.Evening),
+                Shift(3, ShiftLabel.Night)
+            ]
+        };
+
+        var solution = new ShiftSolution();
+
+        // User 1: 3 nights clustered in the last week (days 24, 26, 28) + 2 earlier (days 14, 20)
+        int[] u1Nights = [14, 20, 24, 26, 28];
+        // User 2: 3 nights clustered in the first 10 days (days 5, 7, 10) + 2 later (days 18, 27)
+        int[] u2Nights = [5, 7, 10, 18, 27];
+        // User 3: days 0, 8, 12, 16, 22
+        int[] u3Nights = [0, 8, 12, 16, 22];
+        // User 4: days 1, 6, 13, 19, 25
+        int[] u4Nights = [1, 6, 13, 19, 25];
+        // User 5: days 3, 11, 15, 21, 29
+        int[] u5Nights = [3, 11, 15, 21, 29];
+        // User 6: days 2 (req), 4, 9 (req), 17, 23
+        int[] u6Nights = [2, 4, 9, 17, 23];
+
+        var nightPlans = new[] { u1Nights, u2Nights, u3Nights, u4Nights, u5Nights, u6Nights };
+        for (var idx = 0; idx < users.Count; idx++)
+        {
+            foreach (var d in nightPlans[idx])
+            {
+                solution.AddAssignment(users[idx].UserId, 3, start.AddDays(d), ShiftLabel.Night, false);
+            }
+        }
+
+        // Fill Morning and Evening on every day so direct 1-for-1 night swaps are blocked by adjacent Morning/Evening shifts
+        for (var d = 0; d < 30; d++)
+        {
+            var date = start.AddDays(d);
+            var morningUser = users.First(u =>
+                !solution.HasAssignment(u.UserId, 3, date)
+                && !solution.HasAssignment(u.UserId, 3, date.AddDays(-1)));
+            solution.AddAssignment(morningUser.UserId, 1, date, ShiftLabel.Morning, false);
+
+            var eveningUser = users.First(u =>
+                u.UserId != morningUser.UserId
+                && !solution.HasAssignment(u.UserId, 3, date)
+                && !solution.HasAssignment(u.UserId, 3, date.AddDays(-1)));
+            solution.AddAssignment(eveningUser.UserId, 2, date, ShiftLabel.Evening, false);
+        }
+
+        ExactNightQuotaGuard.OptimizeSpread(solution, constraints);
+
+        // Requested nights for User 6 must remain
+        Assert.True(solution.HasAssignment(6, 3, start.AddDays(2)));
+        Assert.True(solution.HasAssignment(6, 3, start.AddDays(9)));
+
+        // No user should have 3 nights in any 7-day window, and no tight <=2 day gaps
+        foreach (var u in users)
+        {
+            var nights = solution.GetUserAllAssignments(u.UserId)
+                .Where(a => a.ShiftLabel == ShiftLabel.Night && !a.IsOnCall)
+                .Select(a => a.Date.Date)
+                .OrderBy(d => d)
+                .ToList();
+            Assert.Equal(5, nights.Count);
+
+            for (var i = 1; i < nights.Count; i++)
+            {
+                var gap = (nights[i] - nights[i - 1]).Days;
+                Assert.True(gap >= 3, $"User {u.UserId} has tight night gap {gap} days ({nights[i - 1]:MM-dd} -> {nights[i]:MM-dd})");
+            }
+
+            for (var i = 0; i < nights.Count; i++)
+            {
+                var countIn7Days = nights.Count(d => d >= nights[i] && d <= nights[i].AddDays(6));
+                Assert.True(countIn7Days <= 2, $"User {u.UserId} has {countIn7Days} nights in 7 days starting {nights[i]:MM-dd}");
+            }
+        }
+
+        // All daily coverage (Morning, Evening, Night) must remain satisfied
+        Assert.Empty(ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints));
+        Assert.False(ShiftCoverageGuard.HasAnyOverCapacity(solution, constraints));
+    }
+
     private static UserConstraint MakeUser(int id, int? exactNights, int? exactHolidayNights) => new()
     {
         UserId = id,
