@@ -4323,29 +4323,94 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
         {
             var validatorScheduler = new SimulatedAnnealingScheduler(constraints, new SimulatedAnnealingParameters());
 
-            ApprovedRequestGuard.ForceApply(candidateSolution, constraints);
+            ExactNightQuotaGuard.ForceSatisfyAllDeficits(candidateSolution, constraints);
+            ExactNightQuotaGuard.GlobalRebalanceNightQuotas(candidateSolution, constraints);
+            ExactNightQuotaGuard.Enforce(candidateSolution, constraints);
+
+            validatorScheduler.PerformFinalManagerMixRepairSweep(candidateSolution);
+
+            if (!validatorScheduler.AreExactNightQuotasSatisfied(candidateSolution, out _))
+            {
+                ExactNightQuotaGuard.ForceSatisfyAllDeficits(candidateSolution, constraints);
+                ExactNightQuotaGuard.GlobalRebalanceNightQuotas(candidateSolution, constraints);
+                ExactNightQuotaGuard.Enforce(candidateSolution, constraints);
+            }
+
+            ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+            ShiftCoverageGuard.FillRemainingAfterForceApply(candidateSolution, constraints);
+            ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+            MorningEveningBalanceGuard.Enforce(candidateSolution, constraints);
+            OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+            AdjacentShiftRestGuard.StripForbiddenAdjacencies(candidateSolution, constraints);
+            MaxConsecutiveWorkdayGuard.Enforce(candidateSolution, constraints);
             ExactNightQuotaGuard.ForceSatisfyAllDeficits(candidateSolution, constraints);
             ExactNightQuotaGuard.Enforce(candidateSolution, constraints);
-            ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
 
+            for (var pass = 0; pass < 3; pass++)
+            {
+                CoupledShiftRuleGuard.Enforce(candidateSolution, constraints);
+                DailyDuplicateAssignmentGuard.StripDuplicates(candidateSolution, constraints);
+                ShiftEligibilityGuard.StripIneligibleAssignments(candidateSolution, constraints);
+                AdjacentShiftRestGuard.StripForbiddenAdjacencies(candidateSolution, constraints);
+                MaxConsecutiveWorkdayGuard.Enforce(candidateSolution, constraints);
+                validatorScheduler.PerformFinalManagerMixRepairSweep(candidateSolution, throwIfUnsatisfied: false);
+                ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
+                ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+
+                if (DailyDuplicateAssignmentGuard.GetViolations(candidateSolution, constraints).Count == 0
+                    && ShiftEligibilityGuard.GetViolations(candidateSolution, constraints).Count == 0
+                    && AdjacentShiftRestGuard.GetViolations(candidateSolution, constraints).Count == 0
+                    && CoupledShiftRuleGuard.GetViolations(candidateSolution, constraints).Count == 0
+                    && MaxConsecutiveWorkdayRules.GetViolations(candidateSolution, constraints).Count == 0
+                    && ShiftCoverageGuard.GetUnderCapacityViolations(candidateSolution, constraints).Count == 0)
+                {
+                    break;
+                }
+            }
+
+            if (ShiftCoverageGuard.GetUnderCapacityViolations(candidateSolution, constraints).Count > 0)
+            {
+                ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
+                ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+            }
+
+            OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
             CoupledShiftRuleGuard.Enforce(candidateSolution, constraints);
             DailyDuplicateAssignmentGuard.StripDuplicates(candidateSolution, constraints);
             ShiftEligibilityGuard.StripIneligibleAssignments(candidateSolution, constraints);
-            AdjacentShiftRestGuard.StripForbiddenAdjacencies(candidateSolution, constraints);
-            MaxConsecutiveWorkdayGuard.Enforce(candidateSolution, constraints);
-            validatorScheduler.PerformFinalManagerMixRepairSweep(candidateSolution, throwIfUnsatisfied: false);
-
-            ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
-            ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
-            CoupledShiftRuleGuard.Enforce(candidateSolution, constraints);
-            DailyDuplicateAssignmentGuard.StripDuplicates(candidateSolution, constraints);
-            ShiftEligibilityGuard.StripIneligibleAssignments(candidateSolution, constraints);
-            AdjacentShiftRestGuard.StripForbiddenAdjacencies(candidateSolution, constraints);
-            MaxConsecutiveWorkdayGuard.Enforce(candidateSolution, constraints);
             ApprovedRequestGuard.ForceApply(candidateSolution, constraints);
 
+            if (ShiftResponsibilityRules.IsApplicable(constraints))
+            {
+                ShiftResponsibilityRules.RepairResponsibilityDeficits(candidateSolution, constraints);
+                ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+            }
+            ApprovedRequestGuard.ForceApply(candidateSolution, constraints);
+
+            validatorScheduler.RefreshSolutionViolations(candidateSolution);
+
+            if (!validatorScheduler.AreExactNightQuotasSatisfied(candidateSolution, out _))
+            {
+                ExactNightQuotaGuard.ForceSatisfyAllDeficits(candidateSolution, constraints);
+                ExactNightQuotaGuard.GlobalRebalanceNightQuotas(candidateSolution, constraints);
+                ExactNightQuotaGuard.Enforce(candidateSolution, constraints);
+                ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+            }
+
+            EnsureApprovedRequestsOrThrow(validatorScheduler, candidateSolution, constraints);
+            EnsureExactNightQuotasOrThrow(validatorScheduler, candidateSolution);
+            if (!validatorScheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+            {
+                ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                validatorScheduler.RefreshSolutionViolations(candidateSolution);
+            }
+            OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
             ExactNightQuotaGuard.OptimizeSpread(candidateSolution, constraints);
             WeeklyShiftSpreadGuard.OptimizeSpread(candidateSolution, constraints);
+            if (!validatorScheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+            {
+                ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+            }
 
             if (ShiftResponsibilityRules.IsApplicable(constraints))
             {
