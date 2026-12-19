@@ -1329,6 +1329,8 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
             };
 
             var scheduler = new HybridScheduler(constraints, ortoolsConstraints, saParameters, ortoolsParameters, hybridParameters);
+            EnsureNightQuotaRequestsFeasibleOrThrow(constraints);
+            EnsureConflictingApprovedRequestsOrThrow(constraints);
             var solution = await RunCpuBoundWithTimeoutAsync(
                 () => scheduler.Optimize(),
                 TimeSpan.FromMinutes(4),
@@ -3929,8 +3931,14 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
         /// </summary>
         private async Task<ShiftSchedulingResultDto> ConvertHybridSolutionToResultAsync(HybridSolution solution, ShiftConstraints constraints)
         {
+            if (solution.FinalSolution == null)
+            {
+                var detail = solution.Errors?.FirstOrDefault() ?? "راه‌حلی تولید نشد.";
+                throw new InvalidOperationException($"الگوریتم ترکیبی (Hybrid) نتوانست برنامهٔ معتبری پیدا کند ({detail}).");
+            }
+
             var saSolution = ExtractShiftSolution(solution.FinalSolution);
-            ApplyMandatoryConstraints(saSolution, constraints);
+            FinalizeOrToolsSolution(saSolution, constraints);
 
             var result = await ConvertSolutionToResultAsync(saSolution, constraints);
             result.AlgorithmUsed = SchedulingAlgorithm.Hybrid;
