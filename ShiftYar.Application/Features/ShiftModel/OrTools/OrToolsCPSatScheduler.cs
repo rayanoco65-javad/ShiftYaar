@@ -178,11 +178,6 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
             {
                 AddMaxConsecutiveShiftsConstraints(model, variables);
             }
-
-            if (_constraints.HardRules.EnforceProductivityHours)
-            {
-                AddProductivityHourConstraints(model, variables);
-            }
         }
 
         private void AddUserEligibilityAndAvailabilityConstraints(CpModel model, Dictionary<string, IntVar> variables)
@@ -367,7 +362,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                 {
                     var vars = GetAllLabelVars(variables, userIndex, ShiftLabel.Morning, holidayOnly: false);
                     if (vars.Count > 0)
-                        model.Add(LinearExpr.Sum(vars) == Math.Min(user.ExactMorningShiftCount.Value, vars.Count));
+                        model.Add(LinearExpr.Sum(vars) >= Math.Min(user.ExactMorningShiftCount.Value, vars.Count));
                 }
 
                 if (user.ExactHolidayMorningShiftCount.HasValue)
@@ -381,7 +376,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                 {
                     var vars = GetAllLabelVars(variables, userIndex, ShiftLabel.Evening, holidayOnly: false);
                     if (vars.Count > 0)
-                        model.Add(LinearExpr.Sum(vars) == Math.Min(user.ExactEveningShiftCount.Value, vars.Count));
+                        model.Add(LinearExpr.Sum(vars) >= Math.Min(user.ExactEveningShiftCount.Value, vars.Count));
                 }
 
                 if (user.ExactHolidayEveningShiftCount.HasValue)
@@ -404,7 +399,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                         }
                     }
                     if (holidayVars.Count > 0)
-                        model.Add(LinearExpr.Sum(holidayVars) == Math.Min(user.ExactHolidayShiftCount.Value, holidayVars.Count));
+                        model.Add(LinearExpr.Sum(holidayVars) >= Math.Min(user.ExactHolidayShiftCount.Value, holidayVars.Count));
                 }
             }
         }
@@ -891,6 +886,10 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     }
 
                     var days = nightByDay.Keys.OrderBy(d => d).ToList();
+                    var requiredNightDays = user.RequiredShiftSlots
+                        .Where(s => s.Label == ShiftLabel.Night)
+                        .Select(s => s.DateIndex)
+                        .ToHashSet();
                     for (var i = 0; i < days.Count; i++)
                     {
                         for (var j = i + 1; j < days.Count; j++)
@@ -898,6 +897,11 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                             if (days[j] - days[i] > user.MinDaysBetweenNightShifts)
                             {
                                 break;
+                            }
+
+                            if (requiredNightDays.Contains(days[i]) && requiredNightDays.Contains(days[j]))
+                            {
+                                continue;
                             }
 
                             // اگر فاصله <= MinDaysBetweenNightShifts باشد، هر دو همزمان نمی‌توانند ۱ باشند
@@ -968,6 +972,61 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
 
             // جریمه برای عدم تعادل توزیع هفتگی شیفت‌های هر کاربر در طول ماه
             AddWeeklySpreadPenalties(model, variables, objectiveTerms);
+
+            // جریمه نرم برای اضافه کار مازاد بر ساعات موظفی بهره‌وری (بجای سقف سخت که باعث Infeasible می‌شود)
+            if (_constraints.HardRules.EnforceProductivityHours)
+            {
+                AddProductivityHourSoftPenalties(model, variables, objectiveTerms);
+            }
+        }
+
+        private void AddProductivityHourSoftPenalties(CpModel model, Dictionary<string, IntVar> variables, List<LinearExpr> objectiveTerms)
+        {
+            const double nightHolidayMultiplier = 1.5;
+
+            for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
+            {
+                var user = _constraints.UserConstraints[userIndex];
+                if (!user.ProductivityRequiredHours.HasValue)
+                {
+                    continue;
+                }
+
+                var maxHours = user.OvertimeConsent
+                    ? user.ProductivityRequiredHours.Value + user.MaxMonthlyOvertimeHours
+                    : user.ProductivityRequiredHours.Value;
+                var capMinutes = (long)Math.Round(maxHours * 60);
+                var weightedAssignments = new List<LinearExpr>();
+
+                for (int shiftIndex = 0; shiftIndex < _constraints.NumShifts; shiftIndex++)
+                {
+                    var shift = _constraints.ShiftRequirements[shiftIndex];
+                    var duration = shift.DurationMinutes > 0 ? shift.DurationMinutes : 480;
+                    var isNight = shift.ShiftLabel == ShiftLabel.Night;
+
+                    for (int dateIndex = 0; dateIndex < _constraints.NumDays; dateIndex++)
+                    {
+                        var key = OrToolsVariableKeys.GetAssignmentKey(userIndex, shiftIndex, dateIndex);
+                        if (!variables.TryGetValue(key, out var assignVar))
+                        {
+                            continue;
+                        }
+
+                        var isHoliday = _constraints.IsHolidayDayIndex(dateIndex);
+                        var weightedDuration = (long)Math.Round(duration * ((isNight || isHoliday) ? nightHolidayMultiplier : 1.0));
+                        weightedAssignments.Add(LinearExpr.Term(assignVar, weightedDuration));
+                    }
+                }
+
+                if (weightedAssignments.Count > 0)
+                {
+                    var maxPossible = _constraints.NumDays * 2 * 1440L;
+                    var excessHours = model.NewIntVar(0, maxPossible, $"overtime_excess_{userIndex}");
+                    model.Add(excessHours * 60 >= LinearExpr.Sum(weightedAssignments) - capMinutes);
+                    var penaltyWeight = user.OvertimeConsent ? -2 : -5;
+                    objectiveTerms.Add(LinearExpr.Term(excessHours, penaltyWeight));
+                }
+            }
         }
 
         private void AddWeeklySpreadPenalties(CpModel model, Dictionary<string, IntVar> variables, List<LinearExpr> objectiveTerms)

@@ -40,6 +40,7 @@ public class OrToolsCPSatSchedulerTests
                 EnforceMinRestDays = true, // حتی با فعال بودن پیش‌فرض دپارتمان نباید مسأله ناممکن شود
                 EnforceMaxConsecutiveShifts = true,
                 EnforceSpecialtyCapacity = true,
+                EnforceProductivityHours = true,
                 AllowEveningAfterNightShift = false,
                 AllowNightShiftAfterNightShift = false
             },
@@ -95,6 +96,8 @@ public class OrToolsCPSatSchedulerTests
                 MinRestDaysBetweenShifts = 1,
                 MaxShiftsPerWeek = 5,
                 MaxNightShiftsPerMonth = 5,
+                ProductivityRequiredHours = 12, // کمتر از ساعات پوشش واقعی، تا مطمئن شویم اضافه کار اجباری باعث Infeasible نمی‌شود
+                OvertimeConsent = false,
                 HadNightShiftOnPreviousDay = id == 1, // کاربر ۱ در آخرین روز ماه قبل شب بوده
                 UnavailableDateIndices = id == 2 ? new List<int> { 0, 1 } : new List<int>(), // کاربر ۲ روز ۰ و ۱ مرخصی دارد
                 RequiredShiftSlots = id == 3 ? new List<(int, ShiftLabel)> { (2, ShiftLabel.Night) } : new List<(int, ShiftLabel)>()
