@@ -41,6 +41,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         /// آیا شب‌های قبل از تعطیل غیرجمعه هم جزو شب‌های تعطیل/آخرهفته محسوب شوند؟ (پیش‌فرض: true)
         /// </summary>
         public bool IncludeNightBeforeNonFridayHoliday { get; set; } = true;
+        public bool EnableOvertimeDistributionBySeniority { get; set; }
+        public int OvertimePreferenceType { get; set; } = 2;
+        public double OvertimeSeniorityDistributionSlope { get; set; } = 1.0;
 
         /// <summary>
         /// شب آخر هفته/تعطیل: خود روز تعطیل، یا (مطابق تنظیم دپارتمان) شب روز قبل از تعطیل.
@@ -102,6 +105,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public bool EveningRequiresMorning { get; set; }
         public bool NightRequiresMorning { get; set; }
         public double? ProductivityRequiredHours { get; set; } // سقف ساعات موظفی بهره‌وری
+        public int ExperienceYears { get; set; }
         public bool OvertimeConsent { get; set; }
         public double MaxMonthlyOvertimeHours { get; set; } = 80;
         public double MaxConsecutiveWorkHours { get; set; } = 12;

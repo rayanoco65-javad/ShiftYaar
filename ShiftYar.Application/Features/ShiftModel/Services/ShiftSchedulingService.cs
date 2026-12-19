@@ -3752,7 +3752,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     MonthlyNightCapWeight = constraints.SoftWeights.MonthlyNightCapWeight
                 },
                 HolidayDates = new HashSet<DateTime>(constraints.HolidayDates),
-                IncludeNightBeforeNonFridayHoliday = constraints.IncludeNightBeforeNonFridayHoliday
+                IncludeNightBeforeNonFridayHoliday = constraints.IncludeNightBeforeNonFridayHoliday,
+                EnableOvertimeDistributionBySeniority = constraints.EnableOvertimeDistributionBySeniority,
+                OvertimePreferenceType = constraints.OvertimePreferenceType,
+                OvertimeSeniorityDistributionSlope = constraints.OvertimeSeniorityDistributionSlope
             };
 
             // تبدیل محدودیت‌های کاربران
@@ -3814,6 +3817,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     EveningRequiresMorning = user.EveningRequiresMorning,
                     NightRequiresMorning = user.NightRequiresMorning,
                     ProductivityRequiredHours = user.ProductivityRequiredHours.HasValue ? Math.Round((double)user.ProductivityRequiredHours.Value, MidpointRounding.AwayFromZero) : null,
+                    ExperienceYears = user.ExperienceYears,
                     OvertimeConsent = user.OvertimeConsent,
                     MaxMonthlyOvertimeHours = user.MaxMonthlyOvertimeHours,
                     MaxConsecutiveWorkHours = user.MaxConsecutiveWorkHours

@@ -128,4 +128,83 @@ public class OrToolsCPSatSchedulerTests
         // کاربر ۳ باید در روز ۲ شیفت شب داشته باشد
         Assert.Contains(solution.Assignments.Values, a => a.UserId == 3 && a.Date.Date == startDate.AddDays(2) && a.ShiftLabel == ShiftLabel.Night);
     }
+
+    [Fact]
+    public void Optimize_DistributesOvertimeProportionallyToSeniorityPreference()
+    {
+        var startDate = new DateTime(2026, 12, 22);
+        var endDate = startDate.AddDays(9); // 10 days, 2 shifts/day = 20 shifts * 6h = 120h total
+
+        var constraints = new OrToolsConstraints
+        {
+            DepartmentId = 1,
+            StartDate = startDate,
+            EndDate = endDate,
+            EnableOvertimeDistributionBySeniority = true,
+            OvertimePreferenceType = 0, // علاقه‌مند به اضافه کار: سابقه بیشتر = اضافه کار بیشتر
+            OvertimeSeniorityDistributionSlope = 1.0,
+            GlobalConstraints = new OrToolsGlobalConstraints { MaxShiftsPerDay = 1 },
+            HardRules = new OrToolsHardRules
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMaxConsecutiveShifts = true,
+                EnforceSpecialtyCapacity = true,
+                EnforceProductivityHours = true
+            },
+            ShiftRequirements = new List<OrToolsShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 1, ShiftIndex = 0, ShiftLabel = ShiftLabel.Morning, DurationMinutes = 360,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                },
+                new()
+                {
+                    ShiftId = 2, ShiftIndex = 1, ShiftLabel = ShiftLabel.Evening, DurationMinutes = 360,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                }
+            },
+            UserConstraints = new List<OrToolsUserConstraint>
+            {
+                new()
+                {
+                    UserId = 1, UserIndex = 0, UserName = "Senior", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
+                    ProductivityRequiredHours = 18, ExperienceYears = 15, OvertimeConsent = true
+                },
+                new()
+                {
+                    UserId = 2, UserIndex = 1, UserName = "Junior", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
+                    ProductivityRequiredHours = 18, ExperienceYears = 1, OvertimeConsent = true
+                },
+                new()
+                {
+                    UserId = 3, UserIndex = 2, UserName = "NoConsent", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
+                    ProductivityRequiredHours = 18, ExperienceYears = 5, OvertimeConsent = false
+                }
+            }
+        };
+
+        var scheduler = new OrToolsCPSatScheduler(constraints, new OrToolsParameters { MaxTimeInSeconds = 10, NumSearchWorkers = 2 });
+        var solution = scheduler.Optimize();
+
+        Assert.True(solution.Status == OrToolsSolverStatus.Optimal || solution.Status == OrToolsSolverStatus.Feasible);
+
+        var seniorCount = solution.Assignments.Values.Count(a => a.UserId == 1);
+        var juniorCount = solution.Assignments.Values.Count(a => a.UserId == 2);
+        var noConsentCount = solution.Assignments.Values.Count(a => a.UserId == 3);
+
+        // کاربر بدون رضایت اضافه‌کار نباید از کاربر باسابقهٔ متقاضی بیشتر کار کند
+        Assert.True(seniorCount >= juniorCount, $"Expected Senior ({seniorCount}) >= Junior ({juniorCount})");
+        Assert.True(seniorCount >= noConsentCount, $"Expected Senior ({seniorCount}) >= NoConsent ({noConsentCount})");
+    }
 }

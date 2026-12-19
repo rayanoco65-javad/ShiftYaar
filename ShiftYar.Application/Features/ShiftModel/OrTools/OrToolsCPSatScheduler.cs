@@ -962,7 +962,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
             {
                 if (variable.Name().StartsWith("assign_"))
                 {
-                    objectiveTerms.Add(LinearExpr.Term(variable, 100));
+                    objectiveTerms.Add(LinearExpr.Term(variable, 100000));
                 }
             }
 
@@ -1016,6 +1016,36 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
         {
             const double nightHolidayMultiplier = 1.5;
 
+            var desireWeights = new Dictionary<int, double>();
+            for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
+            {
+                var u = _constraints.UserConstraints[userIndex];
+                if (!u.ProductivityRequiredHours.HasValue) continue;
+                var w = _constraints.EnableOvertimeDistributionBySeniority && _constraints.OvertimePreferenceType != 2
+                    ? SimulatedAnnealing.ShiftSeniorityDistributionGuard.ResolveOvertimeWeight(
+                        u.ExperienceYears,
+                        _constraints.OvertimePreferenceType,
+                        _constraints.OvertimeSeniorityDistributionSlope)
+                    : 1.0;
+                desireWeights[userIndex] = Math.Max(0.05, w);
+            }
+
+            if (desireWeights.Count == 0)
+            {
+                return;
+            }
+
+            var consentingWeights = desireWeights
+                .Where(kv => _constraints.UserConstraints[kv.Key].OvertimeConsent)
+                .Select(kv => kv.Value)
+                .ToList();
+            var avgConsentingWeight = consentingWeights.Count > 0 ? consentingWeights.Average() : 1.0;
+            var maxConsentingWeight = consentingWeights.Count > 0 ? consentingWeights.Max() : 1.0;
+
+            var maxPossible = _constraints.NumDays * 2 * 1440L;
+            var maxWeightedOvertime = model.NewIntVar(0, maxPossible * 100L, "max_weighted_overtime");
+            var hasConsentingUser = false;
+
             for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
             {
                 var user = _constraints.UserConstraints[userIndex];
@@ -1024,10 +1054,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     continue;
                 }
 
-                var maxHours = user.OvertimeConsent
-                    ? user.ProductivityRequiredHours.Value + user.MaxMonthlyOvertimeHours
-                    : user.ProductivityRequiredHours.Value;
-                var capMinutes = (long)Math.Round(maxHours * 60);
+                var reqMinutes = (long)Math.Round(user.ProductivityRequiredHours.Value * 60);
                 var weightedAssignments = new List<LinearExpr>();
 
                 for (int shiftIndex = 0; shiftIndex < _constraints.NumShifts; shiftIndex++)
@@ -1050,14 +1077,48 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     }
                 }
 
-                if (weightedAssignments.Count > 0)
+                if (weightedAssignments.Count == 0)
                 {
-                    var maxPossible = _constraints.NumDays * 2 * 1440L;
-                    var excessHours = model.NewIntVar(0, maxPossible, $"overtime_excess_{userIndex}");
-                    model.Add(excessHours * 60 >= LinearExpr.Sum(weightedAssignments) - capMinutes);
-                    var penaltyWeight = user.OvertimeConsent ? -2 : -5;
-                    objectiveTerms.Add(LinearExpr.Term(excessHours, penaltyWeight));
+                    continue;
                 }
+
+                var totalWeightedExpr = LinearExpr.Sum(weightedAssignments);
+
+                // جریمه کسری از ساعات موظفی
+                var shortfallHours = model.NewIntVar(0, maxPossible, $"productivity_shortfall_{userIndex}");
+                model.Add(shortfallHours * 60 >= reqMinutes - totalWeightedExpr);
+                objectiveTerms.Add(LinearExpr.Term(shortfallHours, -500));
+
+                // جریمه اضافه کار بالای ساعات موظفی (متناسب با تنظیم سابقه/رضایت)
+                var excessHours = model.NewIntVar(0, maxPossible, $"overtime_excess_{userIndex}");
+                model.Add(excessHours * 60 >= totalWeightedExpr - reqMinutes);
+
+                if (!user.OvertimeConsent)
+                {
+                    objectiveTerms.Add(LinearExpr.Term(excessHours, -2000));
+                }
+                else
+                {
+                    hasConsentingUser = true;
+                    var desire = desireWeights[userIndex];
+                    var linearPenalty = Math.Clamp((int)Math.Round(20.0 * avgConsentingWeight / desire), 5, 100);
+                    objectiveTerms.Add(LinearExpr.Term(excessHours, -linearPenalty));
+
+                    // مقیاس معکوس وزن تمایل برای توزیع متناسب (Minimax روی اضافه کار نرمال‌شده)
+                    var inverseScale = Math.Clamp((int)Math.Round(100.0 * maxConsentingWeight / desire), 100, 1000);
+                    model.Add(maxWeightedOvertime >= excessHours * inverseScale);
+
+                    // جریمه سنگین برای عبور از سقف مجاز اضافه کار ماهانه
+                    var maxCapMinutes = (long)Math.Round((user.ProductivityRequiredHours.Value + user.MaxMonthlyOvertimeHours) * 60);
+                    var overMaxCap = model.NewIntVar(0, maxPossible, $"overtime_overcap_{userIndex}");
+                    model.Add(overMaxCap * 60 >= totalWeightedExpr - maxCapMinutes);
+                    objectiveTerms.Add(LinearExpr.Term(overMaxCap, -3000));
+                }
+            }
+
+            if (hasConsentingUser)
+            {
+                objectiveTerms.Add(LinearExpr.Term(maxWeightedOvertime, -1));
             }
         }
 
