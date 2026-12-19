@@ -3835,7 +3835,9 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     DepartmentId = shift.DepartmentId,
                     StartTime = shift.StartTime,
                     EndTime = shift.EndTime,
-                    DurationMinutes = shift.DurationMinutes
+                    DurationMinutes = shift.DurationMinutes,
+                    ManagerRequiredCount = shift.ManagerRequiredCount,
+                    ManagerMinLevel1Count = shift.ManagerMinLevel1Count
                 };
 
                 foreach (var specialtyReq in shift.SpecialtyRequirements)
@@ -4418,6 +4420,12 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
             if (!validatorScheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
             {
                 ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+            }
+
+            if (ShiftCoverageGuard.GetUnderCapacityViolations(candidateSolution, constraints).Count > 0)
+            {
+                ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
+                ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
             }
 
             if (ShiftResponsibilityRules.IsApplicable(constraints))

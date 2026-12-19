@@ -547,6 +547,38 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                             model.Add(LinearExpr.Sum(femaleAssignments) >= day.RequiredFemaleCount);
                         }
                     }
+
+                    // الزام حضور مسئول شیفت (سطح ۱ و کل مسئولین)
+                    if (shift.ManagerRequiredCount > 0 || shift.ManagerMinLevel1Count > 0)
+                    {
+                        for (int dateIndex = 0; dateIndex < _constraints.NumDays; dateIndex++)
+                        {
+                            var managerVars = new List<IntVar>();
+                            var level1Vars = new List<IntVar>();
+                            for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
+                            {
+                                var user = _constraints.UserConstraints[userIndex];
+                                if (!user.CanBeShiftManager) continue;
+                                var key = OrToolsVariableKeys.GetAssignmentKey(userIndex, shiftIndex, dateIndex);
+                                if (!variables.TryGetValue(key, out var v)) continue;
+                                managerVars.Add(v);
+                                if (user.ShiftManagerLevel == 1)
+                                {
+                                    level1Vars.Add(v);
+                                }
+                            }
+
+                            if (shift.ManagerRequiredCount > 0 && managerVars.Count >= shift.ManagerRequiredCount)
+                            {
+                                model.Add(LinearExpr.Sum(managerVars) >= shift.ManagerRequiredCount);
+                            }
+
+                            if (shift.ManagerMinLevel1Count > 0 && level1Vars.Count >= shift.ManagerMinLevel1Count)
+                            {
+                                model.Add(LinearExpr.Sum(level1Vars) >= shift.ManagerMinLevel1Count);
+                            }
+                        }
+                    }
                 }
             }
         }

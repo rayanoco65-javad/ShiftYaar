@@ -123,6 +123,8 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public TimeSpan StartTime { get; set; } // ساعت شروع
         public TimeSpan EndTime { get; set; } // ساعت پایان
         public int DurationMinutes { get; set; } // مدت شیفت به دقیقه
+        public int ManagerRequiredCount { get; set; }
+        public int ManagerMinLevel1Count { get; set; }
         public List<OrToolsSpecialtyRequirement> SpecialtyRequirements { get; set; } = new List<OrToolsSpecialtyRequirement>(); // نیازمندی‌های تخصصی
 
         // متغیرهای OR-Tools
