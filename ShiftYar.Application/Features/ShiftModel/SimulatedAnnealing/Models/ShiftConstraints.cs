@@ -182,6 +182,11 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public bool? AllowNightShiftAfterNightShift { get; set; }
 
         /// <summary>
+        /// آیا کاربر در آخرین روز قبل از بازه (StartDate - 1، یعنی آخرین روز ماه قبل) شیفت شب داشته است؟
+        /// </summary>
+        public bool HadNightShiftOnPreviousDay { get; set; }
+
+        /// <summary>
         /// تعیین مجاز بودن شیفت عصر بعد از شب با اولویت تنظیمات کاربر بر دپارتمان.
         /// </summary>
         public bool ResolveAllowEveningAfterNightShift(bool departmentDefault) =>

@@ -203,6 +203,21 @@ public static class AdjacentShiftRestRules
                 ? userConstraint.ResolveAllowNightShiftAfterNightShift(constraints.HardRules.AllowNightShiftAfterNightShift)
                 : constraints.HardRules.AllowNightShiftAfterNightShift);
 
+        if (constraints != null &&
+            userConstraint != null &&
+            userConstraint.HadNightShiftOnPreviousDay &&
+            date.Date == constraints.StartDate.Date &&
+            IsForbiddenBackToBack(
+                ShiftLabel.Night,
+                constraints.StartDate.Date.AddDays(-1),
+                label,
+                date.Date,
+                allowEvening,
+                allowNight))
+        {
+            return true;
+        }
+
         return WouldConflict(
             existingAssignments,
             date,
@@ -237,11 +252,27 @@ public static class AdjacentShiftRestRules
     public static List<(SaShiftAssignment Earlier, SaShiftAssignment Later)> FindForbiddenPairs(
         IEnumerable<SaShiftAssignment> assignments,
         HardRuleSet rules,
-        UserConstraint? user = null) =>
-        FindForbiddenPairs(
-            assignments,
+        UserConstraint? user = null,
+        DateTime? rangeStartDate = null)
+    {
+        var effectiveAssignments = assignments;
+        if (user != null && user.HadNightShiftOnPreviousDay && rangeStartDate.HasValue)
+        {
+            var prevNight = new SaShiftAssignment
+            {
+                UserId = user.UserId,
+                ShiftId = 0,
+                Date = rangeStartDate.Value.Date.AddDays(-1),
+                ShiftLabel = ShiftLabel.Night
+            };
+            effectiveAssignments = assignments.Prepend(prevNight);
+        }
+
+        return FindForbiddenPairs(
+            effectiveAssignments,
             user != null ? user.ResolveAllowEveningAfterNightShift(rules.AllowEveningAfterNightShift) : rules.AllowEveningAfterNightShift,
             user != null ? user.ResolveAllowNightShiftAfterNightShift(rules.AllowNightShiftAfterNightShift) : rules.AllowNightShiftAfterNightShift);
+    }
 
     private static List<SaShiftAssignment> OrderAssignments(IEnumerable<SaShiftAssignment> assignments)
     {

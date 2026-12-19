@@ -1192,6 +1192,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     }
                     OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
                     ExactNightQuotaGuard.OptimizeSpread(candidateSolution, constraints);
+                    WeeklyShiftSpreadGuard.OptimizeSpread(candidateSolution, constraints);
                     if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
                     {
                         ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
@@ -2412,6 +2413,33 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     constraints.HardRules.EnforceMaxConsecutiveShifts = false;
                 }
 
+                // بارگذاری انتساب‌های شیفت شب در آخرین روز قبل از بازه (ماه قبل) برای اعمال قواعد استراحت بعد از شب در روز اول
+                var previousDayStart = constraints.StartDate.Date.AddDays(-1);
+                var previousDayEnd = constraints.StartDate.Date;
+                var prevDayNightUserIds = new HashSet<int>();
+                try
+                {
+                    var (prevDayNightAssignments, _) = await _shiftAssignmentRepository.GetByFilterAsync(
+                        new Application.Common.Filters.SimpleFilter<ShiftAssignment>(a =>
+                            a.UserId.HasValue &&
+                            a.ShiftDate != null &&
+                            a.ShiftDate.Date >= previousDayStart &&
+                            a.ShiftDate.Date < previousDayEnd &&
+                            a.Shift != null &&
+                            a.Shift.DepartmentId == request.DepartmentId &&
+                            a.Shift.Label == ShiftLabel.Night),
+                        "ShiftDate", "Shift"
+                    );
+                    prevDayNightUserIds = prevDayNightAssignments
+                        .Where(a => a.UserId.HasValue)
+                        .Select(a => a.UserId!.Value)
+                        .ToHashSet();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "LoadConstraints: failed to load previous-day night assignments for {PrevDate}", previousDayStart);
+                }
+
                 // بارگذاری کاربران دپارتمان
                 var users = await _userRepository.GetByFilterAsync(
                     new UserFilter
@@ -2572,6 +2600,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         NightRequiresMorning = user.NightRequiresMorning ?? false,
                         AllowEveningAfterNightShift = user.AllowEveningAfterNightShift,
                         AllowNightShiftAfterNightShift = user.AllowNightShiftAfterNightShift,
+                        HadNightShiftOnPreviousDay = user.Id.HasValue && prevDayNightUserIds.Contains(user.Id.Value),
                         ResponsibilityIds = user.UserResponsibilities?
                             .Where(r => r.DepartmentResponsibilityId.HasValue)
                             .Select(r => r.DepartmentResponsibilityId!.Value)
@@ -3740,6 +3769,9 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     MaxNightShiftsPerMonth = user.MaxNightShiftsPerMonth,
                     ExactNightShiftCount = user.ExactNightShiftCount,
                     ExactHolidayWeekendNightShiftCount = user.ExactHolidayWeekendNightShiftCount,
+                    AllowEveningAfterNightShift = user.AllowEveningAfterNightShift,
+                    AllowNightShiftAfterNightShift = user.AllowNightShiftAfterNightShift,
+                    HadNightShiftOnPreviousDay = user.HadNightShiftOnPreviousDay,
                     MinDaysBetweenNightShifts = user.MinDaysBetweenNightShifts,
                     CanBeShiftManager = user.CanBeShiftManager,
                     ShiftManagerLevel = user.ShiftManagerLevel,
@@ -4155,6 +4187,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     }
                     OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
                     ExactNightQuotaGuard.OptimizeSpread(candidateSolution, constraints);
+                    WeeklyShiftSpreadGuard.OptimizeSpread(candidateSolution, constraints);
                     if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
                     {
                         ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);

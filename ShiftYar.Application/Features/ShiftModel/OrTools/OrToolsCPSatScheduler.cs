@@ -580,6 +580,31 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     model.Add(LinearExpr.Sum(holidayNightShifts) >= user.ExactHolidayWeekendNightShiftCount.Value);
                 }
 
+                // اعمال شب ماه قبل روی روز اول ماه جدید
+                if (user.HadNightShiftOnPreviousDay && _constraints.NumDays > 0)
+                {
+                    var allowEvening = user.AllowEveningAfterNightShift ?? _constraints.HardRules.AllowEveningAfterNightShift;
+                    var allowNight = user.AllowNightShiftAfterNightShift ?? _constraints.HardRules.AllowNightShiftAfterNightShift;
+                    for (int shiftIndex = 0; shiftIndex < _constraints.NumShifts; shiftIndex++)
+                    {
+                        var shift = _constraints.ShiftRequirements[shiftIndex];
+                        if (Application.Common.Utilities.AdjacentShiftRestRules.IsForbiddenBackToBack(
+                                ShiftLabel.Night,
+                                _constraints.StartDate.Date.AddDays(-1),
+                                shift.ShiftLabel,
+                                _constraints.StartDate.Date,
+                                allowEvening,
+                                allowNight))
+                        {
+                            var key = OrToolsVariableKeys.GetAssignmentKey(userIndex, shiftIndex, 0);
+                            if (variables.TryGetValue(key, out var day0Var))
+                            {
+                                model.Add(day0Var == 0);
+                            }
+                        }
+                    }
+                }
+
                 // فاصله بین شب‌ها
                 if (user.MinDaysBetweenNightShifts > 0)
                 {
@@ -676,6 +701,85 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
 
             // جریمه برای ترجیحات کاربران
             AddUserPreferencePenalties(model, variables, objectiveTerms);
+
+            // جریمه برای عدم تعادل توزیع هفتگی شیفت‌های هر کاربر در طول ماه
+            AddWeeklySpreadPenalties(model, variables, objectiveTerms);
+        }
+
+        private void AddWeeklySpreadPenalties(CpModel model, Dictionary<string, IntVar> variables, List<LinearExpr> objectiveTerms)
+        {
+            if (_constraints.NumDays <= 7)
+            {
+                return;
+            }
+
+            var weekGroups = Enumerable.Range(0, _constraints.NumDays)
+                .GroupBy(d => Application.Common.Utilities.WeeklyShiftSpreadRules.GetWeekStartSaturday(
+                    _constraints.StartDate.Date.AddDays(d)))
+                .OrderBy(g => g.Key)
+                .Select(g => g.ToList())
+                .ToList();
+
+            if (weekGroups.Count <= 1)
+            {
+                return;
+            }
+
+            var numDays = _constraints.NumDays;
+            for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
+            {
+                var user = _constraints.UserConstraints[userIndex];
+                if (user.ShiftType == ShiftTypes.FixedShift)
+                {
+                    continue;
+                }
+
+                var allUserVars = new List<IntVar>();
+                var weekVarsList = new List<(int WeekDayCount, List<IntVar> Vars)>();
+
+                foreach (var weekDays in weekGroups)
+                {
+                    var weekVars = new List<IntVar>();
+                    foreach (var dateIndex in weekDays)
+                    {
+                        for (int shiftIndex = 0; shiftIndex < _constraints.NumShifts; shiftIndex++)
+                        {
+                            var key = OrToolsVariableKeys.GetAssignmentKey(userIndex, shiftIndex, dateIndex);
+                            if (variables.TryGetValue(key, out var assignVar))
+                            {
+                                weekVars.Add(assignVar);
+                                allUserVars.Add(assignVar);
+                            }
+                        }
+                    }
+
+                    if (weekVars.Count > 0)
+                    {
+                        weekVarsList.Add((weekDays.Count, weekVars));
+                    }
+                }
+
+                if (allUserVars.Count == 0 || weekVarsList.Count <= 1)
+                {
+                    continue;
+                }
+
+                var totalExpr = LinearExpr.Sum(allUserVars);
+                var maxScaled = numDays * numDays * 2;
+
+                for (int w = 0; w < weekVarsList.Count; w++)
+                {
+                    var (weekDayCount, weekVars) = weekVarsList[w];
+                    var weekExpr = LinearExpr.Sum(weekVars);
+                    var excessVar = model.NewIntVar(0, maxScaled, $"weekly_spread_excess_{userIndex}_{w}");
+
+                    // excess >= |weekShifts * numDays - totalShifts * weekDayCount| - numDays (تحمل ±۱ شیفت گرد کردن)
+                    model.Add(excessVar >= weekExpr * numDays - totalExpr * weekDayCount - numDays);
+                    model.Add(excessVar >= totalExpr * weekDayCount - weekExpr * numDays - numDays);
+
+                    objectiveTerms.Add(LinearExpr.Term(excessVar, -1));
+                }
+            }
         }
 
         /// <summary>

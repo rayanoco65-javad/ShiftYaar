@@ -76,6 +76,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public int MaxNightShiftsPerMonth { get; set; } = 8; // سقف شیفت شب ماهانه
         public int? ExactNightShiftCount { get; set; }
         public int? ExactHolidayWeekendNightShiftCount { get; set; }
+        public bool? AllowEveningAfterNightShift { get; set; }
+        public bool? AllowNightShiftAfterNightShift { get; set; }
+        public bool HadNightShiftOnPreviousDay { get; set; }
         public int MinDaysBetweenNightShifts { get; set; } = 1;
         public bool CanBeShiftManager { get; set; } // توانایی مدیر شیفت بودن
         /// <summary>null = مسئول نیست؛ 1 = سطح ۱؛ 2 = سطح ۲</summary>

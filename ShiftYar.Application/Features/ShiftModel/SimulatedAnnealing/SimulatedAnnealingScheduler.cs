@@ -1301,6 +1301,14 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                         penalty += (daysInWeek - user.MaxShiftsPerWeek) * 15;
                     }
                 }
+
+                var userAssignments = solution.Assignments.Values
+                    .Where(a => a.UserId == user.UserId && !a.IsOnCall)
+                    .ToList();
+                penalty += WeeklyShiftSpreadRules.CalculateUserWeeklySpreadPenalty(
+                    userAssignments,
+                    _constraints.StartDate,
+                    _constraints.EndDate);
             }
 
             return penalty;
@@ -1689,7 +1697,8 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     if (AdjacentShiftRestGuard.HasReportableForbiddenPair(
                             userConstraint,
                             userAssigns,
-                            _constraints.HardRules))
+                            _constraints.HardRules,
+                            _constraints.StartDate))
                     {
                         return false;
                     }
@@ -2755,7 +2764,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     .Where(u => !u.UnavailableDates.Any(d => d.Date == date.Date))
                     .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == shiftReq.ShiftLabel))
                     .Where(u => !HasDailyConflict(solution, u.UserId, date, shiftReq.ShiftLabel))
-                    .Where(u => !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(u.UserId), date, shiftReq.ShiftLabel, _constraints))
+                    .Where(u => !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(u.UserId), date, shiftReq.ShiftLabel, _constraints, userId: u.UserId))
                     .Where(u => !MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, _constraints, u, date))
                     .ToList();
 
@@ -2869,7 +2878,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     continue;
                 }
 
-                if (AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(candidate.UserId), date, shiftReq.ShiftLabel, _constraints))
+                if (AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(candidate.UserId), date, shiftReq.ShiftLabel, _constraints, userId: candidate.UserId))
                 {
                     RestoreSolutionFromQuotaBackup(solution, backup);
                     continue;
@@ -2896,7 +2905,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                         .Where(u => !u.UnavailableDates.Any(d => d.Date == date.Date))
                         .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == shiftReq.ShiftLabel))
                         .Where(u => !HasDailyConflict(solution, u.UserId, date, shiftReq.ShiftLabel))
-                        .Where(u => !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(u.UserId), date, shiftReq.ShiftLabel, _constraints))
+                        .Where(u => !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(u.UserId), date, shiftReq.ShiftLabel, _constraints, userId: u.UserId))
                         .Where(u => relaxSoftRest || !MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(solution, _constraints, u, date))
                         .OrderBy(u =>
                         {
@@ -3014,7 +3023,7 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                     reasons.Add("دارای انتساب همزمان در شیفت دیگر همین روز (محدودیت کار مداوم ۲۴ ساعته)");
                 }
 
-                if (AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(user.UserId), date, shiftReq.ShiftLabel, _constraints))
+                if (AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(user.UserId), date, shiftReq.ShiftLabel, _constraints, userId: user.UserId))
                 {
                     reasons.Add("شیفت شب روز قبل یا شیفت عصر بلافاصله (قانون استراحت اجباری)");
                 }

@@ -501,6 +501,69 @@ public class AdjacentShiftRestRulesTests
         Assert.False(wouldConflict);
     }
 
+    [Fact]
+    public void HadNightShiftOnPreviousDay_EnforcesPostNightRulesOnStartDate()
+    {
+        var startDate = new DateTime(2026, 12, 22);
+        var constraints = new ShiftConstraints
+        {
+            StartDate = startDate,
+            EndDate = startDate.AddDays(5),
+            HardRules = new HardRuleSet
+            {
+                AllowEveningAfterNightShift = false,
+                AllowNightShiftAfterNightShift = false
+            },
+            UserConstraints = new List<UserConstraint>
+            {
+                new()
+                {
+                    UserId = 1,
+                    HadNightShiftOnPreviousDay = true
+                },
+                new()
+                {
+                    UserId = 2,
+                    HadNightShiftOnPreviousDay = true,
+                    AllowEveningAfterNightShift = true
+                },
+                new()
+                {
+                    UserId = 3,
+                    HadNightShiftOnPreviousDay = true,
+                    AllowNightShiftAfterNightShift = true
+                }
+            }
+        };
+
+        // کاربر ۱: با تنظیمات پیش‌فرض (هر دو false)، صبح/عصر/شب در روز اول ممنوع است
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Morning, constraints, userId: 1));
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Evening, constraints, userId: 1));
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Night, constraints, userId: 1));
+        Assert.False(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate.AddDays(1), ShiftLabel.Morning, constraints, userId: 1));
+
+        // کاربر ۲: عصر بعد از شب مجاز است، ولی صبح و شب ممنوع است
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Morning, constraints, userId: 2));
+        Assert.False(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Evening, constraints, userId: 2));
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Night, constraints, userId: 2));
+
+        // کاربر ۳: شب بعد از شب مجاز است، ولی صبح و عصر ممنوع است
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Morning, constraints, userId: 3));
+        Assert.True(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Evening, constraints, userId: 3));
+        Assert.False(AdjacentShiftRestRules.WouldConflict(Array.Empty<SaShiftAssignment>(), startDate, ShiftLabel.Night, constraints, userId: 3));
+
+        // گارد باید انتساب نامجاز روز اول را برای کاربر ۱ حذف کند
+        var solution = new ShiftSolution();
+        solution.AddAssignment(1, 10, startDate, ShiftLabel.Morning, isOnCall: false);
+        solution.AddAssignment(1, 11, startDate.AddDays(1), ShiftLabel.Morning, isOnCall: false);
+
+        AdjacentShiftRestGuard.StripForbiddenAdjacencies(solution, constraints);
+
+        Assert.False(solution.HasAssignment(1, 10, startDate));
+        Assert.True(solution.HasAssignment(1, 11, startDate.AddDays(1)));
+        Assert.Empty(AdjacentShiftRestGuard.GetViolations(solution, constraints));
+    }
+
     private static SpecialtyRequirement Clone(SpecialtyRequirement s) => new()
     {
         SpecialtyId = s.SpecialtyId,

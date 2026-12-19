@@ -22,7 +22,8 @@ public static class AdjacentShiftRestGuard
                 var pairs = AdjacentShiftRestRules.FindForbiddenPairs(
                     solution.GetUserAllAssignments(user.UserId),
                     constraints.HardRules,
-                    user);
+                    user,
+                    constraints.StartDate);
                 if (pairs.Count == 0)
                 {
                     break;
@@ -31,6 +32,19 @@ public static class AdjacentShiftRestGuard
                 var removedAny = false;
                 foreach (var (earlier, later) in pairs)
                 {
+                    // انتساب مجازی شب ماه قبل (ShiftId == 0) قابل حذف نیست؛ فقط انتساب روز اول ماه جدید (در صورت غیرمحافظت‌شده بودن) حذف می‌شود
+                    if (earlier.ShiftId == 0)
+                    {
+                        if (!IsRequestProtected(user, later))
+                        {
+                            solution.UnlockSkeletonAssignment(later.UserId, later.ShiftId, later.Date);
+                            solution.RemoveAssignment(later.UserId, later.ShiftId, later.Date, force: true);
+                            removedAny = true;
+                            break;
+                        }
+                        continue;
+                    }
+
                     // اگر فقط به‌خاطر تنظیمات عصر/شب بعد از شب ممنوع است و شیفت بعدی ON تأییدشده است،
                     // انتساب غیرمحافظت‌شدهٔ قبلی را حذف کن؛ هر دو محافظت‌شده → نگه دار.
                     if (IsWaivedByApprovedLaterSlot(user, earlier, later))
@@ -75,7 +89,8 @@ public static class AdjacentShiftRestGuard
             foreach (var (earlier, later) in FindReportableForbiddenPairs(
                          user,
                          solution.GetUserAllAssignments(user.UserId),
-                         constraints.HardRules))
+                         constraints.HardRules,
+                         constraints.StartDate))
             {
                 var detail =
                     earlier.ShiftLabel == ShiftLabel.Night &&
@@ -110,15 +125,17 @@ public static class AdjacentShiftRestGuard
     public static bool HasReportableForbiddenPair(
         UserConstraint user,
         IEnumerable<SaShiftAssignment> assignments,
-        HardRuleSet rules) =>
-        FindReportableForbiddenPairs(user, assignments, rules).Count > 0;
+        HardRuleSet rules,
+        DateTime? rangeStartDate = null) =>
+        FindReportableForbiddenPairs(user, assignments, rules, rangeStartDate).Count > 0;
 
     public static List<(SaShiftAssignment Earlier, SaShiftAssignment Later)> FindReportableForbiddenPairs(
         UserConstraint user,
         IEnumerable<SaShiftAssignment> assignments,
-        HardRuleSet rules)
+        HardRuleSet rules,
+        DateTime? rangeStartDate = null)
     {
-        return AdjacentShiftRestRules.FindForbiddenPairs(assignments, rules, user)
+        return AdjacentShiftRestRules.FindForbiddenPairs(assignments, rules, user, rangeStartDate)
             .Where(p => !IsWaivedByApprovedLaterSlot(user, p.Earlier, p.Later))
             .ToList();
     }
