@@ -37,6 +37,7 @@ public static class WeeklyShiftSpreadGuard
                         && !u.MorningRequiresNight
                         && !u.EveningRequiresMorning
                         && !u.NightRequiresMorning
+                        && !u.IsWeeklyAlternatingActive
                         && u.TwoShiftRotationPattern == null)
             .Select(u => u.UserId)
             .ToHashSet();
@@ -249,26 +250,26 @@ public static class WeeklyShiftSpreadGuard
             return false;
         }
 
-        if (!ShiftEligibilityResolver.MayTakeLabelOnDate(
+        var remaining = userAssignments.Where(a => !ReferenceEquals(a, removing)).ToList();
+
+        var sameDayAssignments = remaining.Where(a => a.Date.Date == targetDate).ToList();
+        var existingLabels = sameDayAssignments.Select(a => a.ShiftLabel).ToList();
+        var maxPerDay = Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay);
+
+        if (!ShiftEligibilityResolver.IsAssignmentAllowed(
                 user,
+                existingLabels,
                 shiftReq.ShiftLabel,
+                maxPerDay,
+                constraints.HardRules.ForbidDuplicateDailyAssignments,
                 targetDate,
                 constraints.StartDate))
         {
             return false;
         }
 
-        var remaining = userAssignments.Where(a => !ReferenceEquals(a, removing)).ToList();
-
-        var sameDayAssignments = remaining.Where(a => a.Date.Date == targetDate).ToList();
         if (constraints.HardRules.ForbidDuplicateDailyAssignments &&
             sameDayAssignments.Any(a => a.ShiftId == shiftReq.ShiftId))
-        {
-            return false;
-        }
-
-        var maxPerDay = Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay);
-        if (sameDayAssignments.Count >= maxPerDay)
         {
             return false;
         }
