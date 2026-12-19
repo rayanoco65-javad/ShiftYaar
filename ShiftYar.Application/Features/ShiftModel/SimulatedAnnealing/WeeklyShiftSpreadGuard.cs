@@ -245,7 +245,8 @@ public static class WeeklyShiftSpreadGuard
     {
         var targetDate = addingDate.Date;
 
-        if (user.UnavailableDates.Any(d => d.Date == targetDate))
+        if (user.UnavailableDates.Any(d => d.Date == targetDate) ||
+            user.UnavailableShiftSlots.Any(s => s.Date.Date == targetDate && s.ShiftLabel == shiftReq.ShiftLabel))
         {
             return false;
         }
