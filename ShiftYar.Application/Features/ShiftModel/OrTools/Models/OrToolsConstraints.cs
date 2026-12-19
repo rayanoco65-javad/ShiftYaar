@@ -60,6 +60,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public int UserId { get; set; } // شناسه کاربر
         public int UserIndex { get; set; } // ایندکس در آرایه OR-Tools
         public string UserName { get; set; } = string.Empty; // نام کاربر
+        public bool IsActive { get; set; } = true;
         public UserGender Gender { get; set; } // جنسیت
         public int GenderIndex { get; set; } // 0: Male, 1: Female
         public int SpecialtyId { get; set; } // شناسه تخصص
@@ -68,6 +69,8 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
 
         // محدودیت‌های سخت
         public List<int> UnavailableDateIndices { get; set; } = new List<int>(); // اندیس روزهای عدم حضور
+        public List<(int DateIndex, ShiftLabel Label)> UnavailableShiftSlots { get; set; } = new();
+        public List<(int DateIndex, ShiftLabel Label)> RequiredShiftSlots { get; set; } = new();
         public List<ShiftLabel> PreferredShifts { get; set; } = new List<ShiftLabel>(); // شیفت‌های ترجیحی
         public List<ShiftLabel> UnwantedShifts { get; set; } = new List<ShiftLabel>(); // شیفت‌های ناخواسته
         public int MaxConsecutiveShifts { get; set; } = 3; // سقف شیفت متوالی
@@ -76,6 +79,11 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public int MaxNightShiftsPerMonth { get; set; } = 8; // سقف شیفت شب ماهانه
         public int? ExactNightShiftCount { get; set; }
         public int? ExactHolidayWeekendNightShiftCount { get; set; }
+        public int? ExactMorningShiftCount { get; set; }
+        public int? ExactHolidayMorningShiftCount { get; set; }
+        public int? ExactEveningShiftCount { get; set; }
+        public int? ExactHolidayEveningShiftCount { get; set; }
+        public int? ExactHolidayShiftCount { get; set; }
         public bool? AllowEveningAfterNightShift { get; set; }
         public bool? AllowNightShiftAfterNightShift { get; set; }
         public bool HadNightShiftOnPreviousDay { get; set; }
@@ -86,6 +94,13 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public ShiftTypes ShiftType { get; set; } // نوع شیفت
         public ShiftSubTypes ShiftSubType { get; set; } // زیرنوع شیفت
         public TwoShiftRotationPattern? TwoShiftRotationPattern { get; set; } // الگوی چرخش دوشیفته
+        public UserShiftPermission? AllowedShiftPermissions { get; set; }
+        public bool IsWeeklyAlternatingActive { get; set; }
+        public ShiftLabel? FirstWeekShiftLabel { get; set; }
+        public bool MorningRequiresEvening { get; set; }
+        public bool MorningRequiresNight { get; set; }
+        public bool EveningRequiresMorning { get; set; }
+        public bool NightRequiresMorning { get; set; }
         public double? ProductivityRequiredHours { get; set; } // سقف ساعات موظفی بهره‌وری
         public bool OvertimeConsent { get; set; }
         public double MaxMonthlyOvertimeHours { get; set; } = 80;

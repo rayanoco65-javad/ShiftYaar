@@ -1271,8 +1271,14 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                 TimeSpan.FromMinutes(4),
                 cancellationToken);
 
+            if (solution.Status != OrToolsSolverStatus.Optimal && solution.Status != OrToolsSolverStatus.Feasible)
+            {
+                var detail = solution.Violations?.FirstOrDefault() ?? solution.Status.ToString();
+                throw new InvalidOperationException($"حل‌کننده OR-Tools نتوانست برنامهٔ معتبری پیدا کند ({detail}).");
+            }
+
             var saSolution = ConvertOrToolsToShiftSolution(solution);
-            ApplyMandatoryConstraints(saSolution, constraints);
+            FinalizeOrToolsSolution(saSolution, constraints);
 
             var result = await ConvertSolutionToResultAsync(saSolution, constraints);
             result.AlgorithmUsed = SchedulingAlgorithm.OrToolsCPSat;
@@ -3756,11 +3762,26 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     UserId = user.UserId,
                     UserIndex = i,
                     UserName = user.UserName,
+                    IsActive = user.IsActive,
                     Gender = user.Gender,
                     GenderIndex = user.Gender == UserGender.Male ? 0 : 1,
                     SpecialtyId = user.SpecialtyId,
                     SpecialtyName = user.SpecialtyName,
-                    UnavailableDateIndices = user.UnavailableDates.Select(d => (int)(d - constraints.StartDate).TotalDays).ToList(),
+                    UnavailableDateIndices = user.UnavailableDates
+                        .Select(d => (int)(d.Date - constraints.StartDate.Date).TotalDays)
+                        .Where(idx => idx >= 0 && idx < ortoolsConstraints.NumDays)
+                        .Distinct()
+                        .ToList(),
+                    UnavailableShiftSlots = user.UnavailableShiftSlots
+                        .Select(s => (DateIndex: (int)(s.Date.Date - constraints.StartDate.Date).TotalDays, Label: s.ShiftLabel))
+                        .Where(s => s.DateIndex >= 0 && s.DateIndex < ortoolsConstraints.NumDays)
+                        .Distinct()
+                        .ToList(),
+                    RequiredShiftSlots = user.RequiredShiftSlots
+                        .Select(s => (DateIndex: (int)(s.Date.Date - constraints.StartDate.Date).TotalDays, Label: s.ShiftLabel))
+                        .Where(s => s.DateIndex >= 0 && s.DateIndex < ortoolsConstraints.NumDays)
+                        .Distinct()
+                        .ToList(),
                     PreferredShifts = user.PreferredShifts,
                     UnwantedShifts = user.UnwantedShifts,
                     MaxConsecutiveShifts = user.MaxConsecutiveShifts,
@@ -3769,6 +3790,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     MaxNightShiftsPerMonth = user.MaxNightShiftsPerMonth,
                     ExactNightShiftCount = user.ExactNightShiftCount,
                     ExactHolidayWeekendNightShiftCount = user.ExactHolidayWeekendNightShiftCount,
+                    ExactMorningShiftCount = user.ExactMorningShiftCount,
+                    ExactHolidayMorningShiftCount = user.ExactHolidayMorningShiftCount,
+                    ExactEveningShiftCount = user.ExactEveningShiftCount,
+                    ExactHolidayEveningShiftCount = user.ExactHolidayEveningShiftCount,
+                    ExactHolidayShiftCount = user.ExactHolidayShiftCount,
                     AllowEveningAfterNightShift = user.AllowEveningAfterNightShift,
                     AllowNightShiftAfterNightShift = user.AllowNightShiftAfterNightShift,
                     HadNightShiftOnPreviousDay = user.HadNightShiftOnPreviousDay,
@@ -3778,6 +3804,13 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     ShiftType = user.ShiftType,
                     ShiftSubType = user.ShiftSubType,
                     TwoShiftRotationPattern = user.TwoShiftRotationPattern,
+                    AllowedShiftPermissions = user.AllowedShiftPermissions,
+                    IsWeeklyAlternatingActive = user.IsWeeklyAlternatingActive,
+                    FirstWeekShiftLabel = user.FirstWeekShiftLabel,
+                    MorningRequiresEvening = user.MorningRequiresEvening,
+                    MorningRequiresNight = user.MorningRequiresNight,
+                    EveningRequiresMorning = user.EveningRequiresMorning,
+                    NightRequiresMorning = user.NightRequiresMorning,
                     ProductivityRequiredHours = user.ProductivityRequiredHours.HasValue ? Math.Round((double)user.ProductivityRequiredHours.Value, MidpointRounding.AwayFromZero) : null,
                     OvertimeConsent = user.OvertimeConsent,
                     MaxMonthlyOvertimeHours = user.MaxMonthlyOvertimeHours,
@@ -4269,8 +4302,14 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                 solveTimeout, 
                 cancellationToken);
 
+            if (solution.Status != OrToolsSolverStatus.Optimal && solution.Status != OrToolsSolverStatus.Feasible)
+            {
+                var detail = solution.Violations?.FirstOrDefault() ?? solution.Status.ToString();
+                throw new InvalidOperationException($"حل‌کننده OR-Tools نتوانست برنامهٔ معتبری پیدا کند ({detail}).");
+            }
+
             var saSolution = ConvertOrToolsToShiftSolution(solution);
-            ApplyMandatoryConstraints(saSolution, constraints);
+            FinalizeOrToolsSolution(saSolution, constraints);
 
             var result = await ConvertSolutionToResultAsync(saSolution, constraints);
             result.AlgorithmUsed = SchedulingAlgorithm.OrToolsCPSat;
@@ -4278,6 +4317,55 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
             result.ExecutionTime = solution.SolveTime;
 
             return result;
+        }
+
+        private void FinalizeOrToolsSolution(ShiftSolution candidateSolution, ShiftConstraints constraints)
+        {
+            var validatorScheduler = new SimulatedAnnealingScheduler(constraints, new SimulatedAnnealingParameters());
+
+            ApprovedRequestGuard.ForceApply(candidateSolution, constraints);
+            ExactNightQuotaGuard.ForceSatisfyAllDeficits(candidateSolution, constraints);
+            ExactNightQuotaGuard.Enforce(candidateSolution, constraints);
+            ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+
+            CoupledShiftRuleGuard.Enforce(candidateSolution, constraints);
+            DailyDuplicateAssignmentGuard.StripDuplicates(candidateSolution, constraints);
+            ShiftEligibilityGuard.StripIneligibleAssignments(candidateSolution, constraints);
+            AdjacentShiftRestGuard.StripForbiddenAdjacencies(candidateSolution, constraints);
+            MaxConsecutiveWorkdayGuard.Enforce(candidateSolution, constraints);
+            validatorScheduler.PerformFinalManagerMixRepairSweep(candidateSolution, throwIfUnsatisfied: false);
+
+            ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
+            ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+            CoupledShiftRuleGuard.Enforce(candidateSolution, constraints);
+            DailyDuplicateAssignmentGuard.StripDuplicates(candidateSolution, constraints);
+            ShiftEligibilityGuard.StripIneligibleAssignments(candidateSolution, constraints);
+            AdjacentShiftRestGuard.StripForbiddenAdjacencies(candidateSolution, constraints);
+            MaxConsecutiveWorkdayGuard.Enforce(candidateSolution, constraints);
+            ApprovedRequestGuard.ForceApply(candidateSolution, constraints);
+
+            ExactNightQuotaGuard.OptimizeSpread(candidateSolution, constraints);
+            WeeklyShiftSpreadGuard.OptimizeSpread(candidateSolution, constraints);
+
+            if (ShiftResponsibilityRules.IsApplicable(constraints))
+            {
+                ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+                if (ShiftResponsibilityRules.GetViolations(candidateSolution, constraints).Count > 0)
+                {
+                    ShiftResponsibilityRules.RepairResponsibilityDeficits(candidateSolution, constraints);
+                    ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
+                }
+            }
+
+            validatorScheduler.RefreshSolutionViolations(candidateSolution);
+            EnsureApprovedRequestsOrThrow(validatorScheduler, candidateSolution, constraints);
+            EnsureExactNightQuotasOrThrow(validatorScheduler, candidateSolution);
+            EnsureExactDayShiftQuotasOrThrow(validatorScheduler, candidateSolution);
+            EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
+            EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);
+            ShiftManagerMixGuard.EnsureOrThrow(candidateSolution, constraints);
+            EnsureSpecialtyCapacityNotExceededOrThrow(candidateSolution, constraints);
+            EnsureAllShiftCoverageSatisfiedOrThrow(candidateSolution, constraints);
         }
 
         /// <summary>
