@@ -233,7 +233,8 @@ namespace ShiftYar.Api.Controllers.DepartmentModel
             AllowCurrentMonthScheduling = s.AllowCurrentMonthScheduling,
             AllowMonthlyRescheduleWithAutoDelete = s.AllowMonthlyRescheduleWithAutoDelete,
             AllowEveningAfterNightShift = s.AllowEveningAfterNightShift,
-            AllowNightShiftAfterNightShift = s.AllowNightShiftAfterNightShift
+            AllowNightShiftAfterNightShift = s.AllowNightShiftAfterNightShift,
+            IncludeNightBeforeNonFridayHoliday = s.IncludeNightBeforeNonFridayHoliday
         };
     }
 

@@ -760,6 +760,7 @@
 | NightShiftDistributionType | int? | خیر | نوع توزیع شیفت شب | 0=شب‌دوست، 1=شب‌گریز، 2=خنثی |
 | NightShiftDistributionWeight | double? | خیر | وزن توزیع شیفت شب | - |
 | SeniorityDistributionSlope | double? | خیر | شیب توزیع بر اساس سابقه | - |
+| IncludeNightBeforeNonFridayHoliday | bool? | خیر | احتساب شب قبل از تعطیل غیرجمعه به‌عنوان شب تعطیل/آخرهفته | پیش‌فرض در ایجاد: `true`؛ در ویرایش `null` = بدون تغییر |
 
 ---
 

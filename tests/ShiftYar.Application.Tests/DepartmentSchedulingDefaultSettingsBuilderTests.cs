@@ -32,6 +32,7 @@ public class DepartmentSchedulingDefaultSettingsBuilderTests
 
         Assert.False(dto.AllowEveningAfterNightShift);
         Assert.False(dto.AllowNightShiftAfterNightShift);
+        Assert.True(dto.IncludeNightBeforeNonFridayHoliday);
         Assert.Equal(1, dto.MaxConsecutiveNightShifts);
         Assert.Equal(1, dto.NightShiftDistributionType);
         Assert.False(dto.EnableNightShiftDistributionBySeniority);

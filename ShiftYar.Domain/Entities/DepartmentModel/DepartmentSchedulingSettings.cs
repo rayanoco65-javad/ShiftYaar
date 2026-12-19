@@ -120,5 +120,12 @@ namespace ShiftYar.Domain.Entities.DepartmentModel
         /// پیش‌فرض false: شب متوالی ممنوع.
         /// </summary>
         public bool AllowNightShiftAfterNightShift { get; set; }
+
+        /// <summary>
+        /// آیا شب‌های قبل از روز تعطیل غیرجمعه هم جزو شب‌های تعطیل/آخرهفته محسوب شوند؟
+        /// پیش‌فرض true: شب قبل از هر تعطیل رسمی (جمعه یا غیرجمعه) + شب خود روز تعطیل.
+        /// اگر false باشد: فقط پنجشنبه شب (قبل از جمعه) + شب خود روز تعطیل (جمعه یا غیرجمعه).
+        /// </summary>
+        public bool IncludeNightBeforeNonFridayHoliday { get; set; } = true;
     }
 }

@@ -1,4 +1,4 @@
-using AutoMapper;
+﻿using AutoMapper;
 using ShiftYar.Application.Common.Utilities;
 using ShiftYar.Application.DTOs.DepartmentModel;
 using ShiftYar.Application.DTOs.RoleModel;
@@ -91,6 +91,13 @@ namespace ShiftYar.Application.Common.Mappings
                     {
                         opt.PreCondition(src => src.AllowNightShiftAfterNightShift.HasValue);
                         opt.MapFrom(src => src.AllowNightShiftAfterNightShift!.Value);
+                    })
+                .ForMember(
+                    dest => dest.IncludeNightBeforeNonFridayHoliday,
+                    opt =>
+                    {
+                        opt.PreCondition(src => src.IncludeNightBeforeNonFridayHoliday.HasValue);
+                        opt.MapFrom(src => src.IncludeNightBeforeNonFridayHoliday!.Value);
                     });
         }
     }

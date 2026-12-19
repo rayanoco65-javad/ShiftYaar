@@ -23,7 +23,8 @@ public class DepartmentSchedulingSettingsUpdateMappingTests
             DepartmentId = 2,
             MaxShiftsPerDay = 2,
             AllowEveningAfterNightShift = true,
-            AllowNightShiftAfterNightShift = true
+            AllowNightShiftAfterNightShift = true,
+            IncludeNightBeforeNonFridayHoliday = false
         };
 
         var dto = new DepartmentSchedulingSettingsDtoAdd
@@ -38,6 +39,7 @@ public class DepartmentSchedulingSettingsUpdateMappingTests
         Assert.Equal(1, entity.MaxShiftsPerDay);
         Assert.True(entity.AllowEveningAfterNightShift);
         Assert.True(entity.AllowNightShiftAfterNightShift);
+        Assert.False(entity.IncludeNightBeforeNonFridayHoliday);
     }
 
     [Fact]
@@ -48,19 +50,22 @@ public class DepartmentSchedulingSettingsUpdateMappingTests
         {
             DepartmentId = 2,
             AllowEveningAfterNightShift = true,
-            AllowNightShiftAfterNightShift = true
+            AllowNightShiftAfterNightShift = true,
+            IncludeNightBeforeNonFridayHoliday = true
         };
 
         var dto = new DepartmentSchedulingSettingsDtoAdd
         {
             DepartmentId = 2,
             AllowEveningAfterNightShift = false,
-            AllowNightShiftAfterNightShift = false
+            AllowNightShiftAfterNightShift = false,
+            IncludeNightBeforeNonFridayHoliday = false
         };
 
         mapper.Map(dto, entity);
 
         Assert.False(entity.AllowEveningAfterNightShift);
         Assert.False(entity.AllowNightShiftAfterNightShift);
+        Assert.False(entity.IncludeNightBeforeNonFridayHoliday);
     }
 }

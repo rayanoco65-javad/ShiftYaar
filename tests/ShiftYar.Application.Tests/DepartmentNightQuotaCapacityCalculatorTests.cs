@@ -125,4 +125,39 @@ public class DepartmentNightQuotaCapacityCalculatorTests
             HolidayWeekendNightRules.IsHolidayWeekendNight(d, holidays)));
         Assert.Equal(expectedHolidayWeekendSlots, holidayWeekendSlots);
     }
+
+    [Fact]
+    public void Calculate_WhenIncludeNightBeforeNonFridayHolidayDisabled_ExcludesEveOfNonFridayHolidayFromSlots()
+    {
+        var (start, end, days) = PersianMonthNightCalendar.GetMonthBounds(1405, 6);
+        var monthDates = Enumerable.Range(0, days).Select(i => start.AddDays(i)).ToList();
+        var nonFridayHoliday = monthDates.First(d => d.DayOfWeek == DayOfWeek.Tuesday && d > start);
+        var holidays = monthDates
+            .Append(end.AddDays(1))
+            .Where(d => d.DayOfWeek == DayOfWeek.Friday || d == nonFridayHoliday)
+            .ToHashSet();
+
+        var nightShift = new Shift
+        {
+            Id = 1,
+            DepartmentId = 10,
+            Label = ShiftLabel.Night,
+            RequiredSpecialties = new List<ShiftRequiredSpecialty>
+            {
+                new()
+                {
+                    SpecialtyId = 1,
+                    RequiredTottalCount = 2,
+                    HolidayRequiredTottalCount = 3
+                }
+            }
+        };
+
+        var (_, slotsWithEve, _, _) = DepartmentNightQuotaCapacityCalculator.Calculate(
+            new[] { nightShift }, monthDates, holidays, includeNightBeforeNonFridayHoliday: true);
+        var (_, slotsWithoutEve, headcountRegular, _) = DepartmentNightQuotaCapacityCalculator.Calculate(
+            new[] { nightShift }, monthDates, holidays, includeNightBeforeNonFridayHoliday: false);
+
+        Assert.Equal(slotsWithEve - headcountRegular, slotsWithoutEve);
+    }
 }

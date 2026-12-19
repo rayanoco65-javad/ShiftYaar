@@ -44,4 +44,24 @@ public class PersianMonthNightCalendarTests
         var (_, _, days) = PersianMonthNightCalendar.GetMonthBounds(1405, 4);
         Assert.Equal(31, days);
     }
+
+    [Fact]
+    public void CountNightCapacities_RespectsIncludeNightBeforeNonFridayHolidayFlag()
+    {
+        var (start, end, days) = PersianMonthNightCalendar.GetMonthBounds(1405, 4);
+        var monthDates = Enumerable.Range(0, days).Select(i => start.AddDays(i)).ToList();
+
+        var nonFridayHoliday = monthDates.First(d => d.DayOfWeek == DayOfWeek.Tuesday && d > start);
+        var holidays = monthDates
+            .Append(end.AddDays(1))
+            .Where(d => d.DayOfWeek == DayOfWeek.Friday || d == nonFridayHoliday)
+            .ToHashSet();
+
+        var (_, hwnWithEve) = PersianMonthNightCalendar.CountNightCapacities(
+            monthDates, holidays, includeNightBeforeNonFridayHoliday: true);
+        var (_, hwnWithoutEve) = PersianMonthNightCalendar.CountNightCapacities(
+            monthDates, holidays, includeNightBeforeNonFridayHoliday: false);
+
+        Assert.Equal(hwnWithEve - 1, hwnWithoutEve);
+    }
 }

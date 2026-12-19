@@ -38,10 +38,15 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public bool IsHolidayDayIndex(int dateIndex) => IsHoliday(StartDate.Date.AddDays(dateIndex));
 
         /// <summary>
-        /// شب آخر هفته/تعطیل: خود روز تعطیل، یا شب روز قبل از تعطیل.
+        /// آیا شب‌های قبل از تعطیل غیرجمعه هم جزو شب‌های تعطیل/آخرهفته محسوب شوند؟ (پیش‌فرض: true)
+        /// </summary>
+        public bool IncludeNightBeforeNonFridayHoliday { get; set; } = true;
+
+        /// <summary>
+        /// شب آخر هفته/تعطیل: خود روز تعطیل، یا (مطابق تنظیم دپارتمان) شب روز قبل از تعطیل.
         /// </summary>
         public bool IsHolidayWeekendNight(DateTime date) =>
-            Application.Common.Utilities.HolidayWeekendNightRules.IsHolidayWeekendNight(date, IsHoliday);
+            Application.Common.Utilities.HolidayWeekendNightRules.IsHolidayWeekendNight(date, IsHoliday, IncludeNightBeforeNonFridayHoliday);
 
         public bool IsHolidayWeekendNightDayIndex(int dateIndex) =>
             IsHolidayWeekendNight(StartDate.Date.AddDays(dateIndex));

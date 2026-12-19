@@ -40,6 +40,7 @@ public static class DepartmentSchedulingDefaultSettingsBuilder
 
             AllowEveningAfterNightShift = false,
             AllowNightShiftAfterNightShift = false,
+            IncludeNightBeforeNonFridayHoliday = true,
 
             GenderBalanceWeight = profile.HasMixedGenderStaff ? 1.0 : 0.5,
             SpecialtyPreferenceWeight = 1.5,

@@ -27,12 +27,13 @@ public static class PersianMonthNightCalendar
     /// </summary>
     public static (int NightDays, int HolidayWeekendNightDays) CountNightCapacities(
         IReadOnlyCollection<DateTime> monthDates,
-        ISet<DateTime> holidayDates)
+        ISet<DateTime> holidayDates,
+        bool includeNightBeforeNonFridayHoliday = true)
     {
         var distinctDays = monthDates.Select(d => d.Date).Distinct().OrderBy(d => d).ToList();
         var nightDays = distinctDays.Count;
         var holidayWeekendNights = distinctDays.Count(d =>
-            HolidayWeekendNightRules.IsHolidayWeekendNight(d, holidayDates));
+            HolidayWeekendNightRules.IsHolidayWeekendNight(d, holidayDates, includeNightBeforeNonFridayHoliday));
         return (nightDays, holidayWeekendNights);
     }
 }

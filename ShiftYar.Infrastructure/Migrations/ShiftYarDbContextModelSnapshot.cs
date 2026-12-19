@@ -282,6 +282,9 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<double?>("HolidayShiftDistributionWeight")
                         .HasColumnType("float");
 
+                    b.Property<bool>("IncludeNightBeforeNonFridayHoliday")
+                        .HasColumnType("bit");
+
                     b.Property<int?>("MaxConsecutiveNightShifts")
                         .HasColumnType("int");
 

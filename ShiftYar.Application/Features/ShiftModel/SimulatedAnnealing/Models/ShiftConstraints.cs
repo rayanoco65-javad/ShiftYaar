@@ -35,10 +35,15 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public bool IsHoliday(DateTime date) => HolidayDates.Contains(date.Date);
 
         /// <summary>
-        /// شب آخر هفته/تعطیل: خود روز تعطیل، یا شب روز قبل از تعطیل.
+        /// آیا شب‌های قبل از تعطیل غیرجمعه هم جزو شب‌های تعطیل/آخرهفته محسوب شوند؟ (پیش‌فرض: true)
+        /// </summary>
+        public bool IncludeNightBeforeNonFridayHoliday { get; set; } = true;
+
+        /// <summary>
+        /// شب آخر هفته/تعطیل: خود روز تعطیل، یا (مطابق تنظیم دپارتمان) شب روز قبل از تعطیل.
         /// </summary>
         public bool IsHolidayWeekendNight(DateTime date) =>
-            HolidayWeekendNightRules.IsHolidayWeekendNight(date, IsHoliday);
+            HolidayWeekendNightRules.IsHolidayWeekendNight(date, IsHoliday, IncludeNightBeforeNonFridayHoliday);
 
         /// <summary>فعال‌سازی توزیع نرم شیفت صبح بر اساس سابقه (بعد از سهمیه دقیق).</summary>
         public bool EnableMorningShiftDistributionBySeniority { get; set; }

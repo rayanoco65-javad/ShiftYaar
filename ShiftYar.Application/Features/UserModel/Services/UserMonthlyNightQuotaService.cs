@@ -7,6 +7,7 @@ using ShiftYar.Application.DTOs.UserModel;
 using ShiftYar.Application.Features.UserModel.Filters;
 using ShiftYar.Application.Interfaces.Persistence;
 using ShiftYar.Application.Interfaces.UserModel;
+using ShiftYar.Domain.Entities.DepartmentModel;
 using ShiftYar.Domain.Entities.ShiftDateModel;
 using ShiftYar.Domain.Entities.ShiftModel;
 using ShiftYar.Domain.Entities.ShiftRequestModel;
@@ -29,6 +30,7 @@ namespace ShiftYar.Application.Features.UserModel.Services
         private readonly IEfRepository<ShiftDate> _shiftDateRepository;
         private readonly IEfRepository<Shift> _shiftRepository;
         private readonly IEfRepository<ShiftRequest> _shiftRequestRepository;
+        private readonly IEfRepository<DepartmentSchedulingSettings> _deptSettingsRepository;
         private readonly ILogger<UserMonthlyNightQuotaService> _logger;
         private readonly IHttpContextAccessor _httpContextAccessor;
 
@@ -38,6 +40,7 @@ namespace ShiftYar.Application.Features.UserModel.Services
             IEfRepository<ShiftDate> shiftDateRepository,
             IEfRepository<Shift> shiftRepository,
             IEfRepository<ShiftRequest> shiftRequestRepository,
+            IEfRepository<DepartmentSchedulingSettings> deptSettingsRepository,
             ILogger<UserMonthlyNightQuotaService> logger,
             IHttpContextAccessor httpContextAccessor)
         {
@@ -46,6 +49,7 @@ namespace ShiftYar.Application.Features.UserModel.Services
             _shiftDateRepository = shiftDateRepository;
             _shiftRepository = shiftRepository;
             _shiftRequestRepository = shiftRequestRepository;
+            _deptSettingsRepository = deptSettingsRepository;
             _logger = logger;
             _httpContextAccessor = httpContextAccessor;
         }
@@ -338,7 +342,7 @@ namespace ShiftYar.Application.Features.UserModel.Services
             }
 
             var approvedFloorError = await ValidateQuotaAgainstApprovedNightRequestsAsync(
-                entity.UserId, entity.PersianYear, entity.PersianMonth, nightQuota: null, holidayQuota: null);
+                entity.UserId, departmentId: null, entity.PersianYear, entity.PersianMonth, nightQuota: null, holidayQuota: null);
             if (approvedFloorError != null)
             {
                 return ApiResponse<string>.Fail(approvedFloorError);
@@ -356,6 +360,7 @@ namespace ShiftYar.Application.Features.UserModel.Services
         {
             var approvedFloorError = await ValidateQuotaAgainstApprovedNightRequestsAsync(
                 dto.UserId,
+                user.DepartmentId,
                 dto.PersianYear,
                 dto.PersianMonth,
                 values.ExactNightShiftCount,
@@ -549,6 +554,7 @@ namespace ShiftYar.Application.Features.UserModel.Services
 
         private async Task<string?> ValidateQuotaAgainstApprovedNightRequestsAsync(
             int userId,
+            int? departmentId,
             int persianYear,
             int persianMonth,
             int? nightQuota,
@@ -591,8 +597,14 @@ namespace ShiftYar.Application.Features.UserModel.Services
                 .Select(d => d.Date!.Value.Date)
                 .ToHashSet();
 
+            var includeNightBeforeNonFridayHoliday =
+                await GetIncludeNightBeforeNonFridayHolidayAsync(departmentId);
+
             bool IsHolidayNight(DateTime date) =>
-                HolidayWeekendNightRules.IsHolidayWeekendNight(date, holidays);
+                HolidayWeekendNightRules.IsHolidayWeekendNight(
+                    date,
+                    holidays,
+                    includeNightBeforeNonFridayHoliday);
 
             var approvedHolidayCount = NightQuotaRequestLinker.CountApprovedHolidayNightOnRequestsInMonth(
                 approvedRequests, userId, persianYear, persianMonth, IsHolidayNight);
@@ -657,15 +669,25 @@ namespace ShiftYar.Application.Features.UserModel.Services
                 .Select(d => d.Date!.Value.Date)
                 .ToHashSet();
 
+            var includeNightBeforeNonFridayHoliday =
+                await GetIncludeNightBeforeNonFridayHolidayAsync(departmentId);
+
             var (nightDays, holidayWeekendNights) =
-                PersianMonthNightCalendar.CountNightCapacities(monthDates, holidayDates);
+                PersianMonthNightCalendar.CountNightCapacities(
+                    monthDates,
+                    holidayDates,
+                    includeNightBeforeNonFridayHoliday);
 
             var (departmentShifts, _) = await _shiftRepository.GetByFilterAsync(
                 new SimpleFilter<Shift>(s => s.DepartmentId == departmentId),
                 "RequiredSpecialties");
 
             var (totalNightSlots, holidayWeekendNightSlots, headcountPerRegularNight, headcountPerHolidayNight) =
-                DepartmentNightQuotaCapacityCalculator.Calculate(departmentShifts, monthDates, holidayDates);
+                DepartmentNightQuotaCapacityCalculator.Calculate(
+                    departmentShifts,
+                    monthDates,
+                    holidayDates,
+                    includeNightBeforeNonFridayHoliday);
 
             return (
                 totalNightSlots,
@@ -675,6 +697,18 @@ namespace ShiftYar.Application.Features.UserModel.Services
                 headcountPerRegularNight,
                 headcountPerHolidayNight,
                 null);
+        }
+
+        private async Task<bool> GetIncludeNightBeforeNonFridayHolidayAsync(int? departmentId)
+        {
+            if (!departmentId.HasValue || departmentId.Value <= 0)
+            {
+                return true;
+            }
+
+            var (settings, _) = await _deptSettingsRepository.GetByFilterAsync(
+                new SimpleFilter<DepartmentSchedulingSettings>(s => s.DepartmentId == departmentId.Value));
+            return settings.FirstOrDefault()?.IncludeNightBeforeNonFridayHoliday ?? true;
         }
 
         private static UserMonthlyNightQuotaDtoGet MapToDto(UserMonthlyNightQuota entity) => new()

@@ -2325,6 +2325,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     constraints.HardRules.EnforceNightShiftMonthlyCap = deptSettingEarly.EnforceNightShiftMonthlyCap ?? false;
                     constraints.HardRules.EnforceSpecialtyCapacity = deptSettingEarly.EnforceSpecialtyCapacity ?? true;
                     DepartmentPostNightShiftRulesApplier.Apply(constraints, deptSettingEarly);
+                    constraints.IncludeNightBeforeNonFridayHoliday = deptSettingEarly.IncludeNightBeforeNonFridayHoliday;
 
                     // تنظیم Soft Weights
                     constraints.SoftWeights.GenderBalanceWeight = deptSettingEarly.GenderBalanceWeight ?? 1.0;
@@ -3441,6 +3442,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     if (deptSetting.EnforceNightShiftMonthlyCap.HasValue) constraints.HardRules.EnforceNightShiftMonthlyCap = deptSetting.EnforceNightShiftMonthlyCap.Value;
                     if (deptSetting.EnforceSpecialtyCapacity.HasValue) constraints.HardRules.EnforceSpecialtyCapacity = deptSetting.EnforceSpecialtyCapacity.Value;
                     DepartmentPostNightShiftRulesApplier.Apply(constraints, deptSetting);
+                    constraints.IncludeNightBeforeNonFridayHoliday = deptSetting.IncludeNightBeforeNonFridayHoliday;
 
                     // سقف روزانه از تنظیمات دپارتمان (۱ یا ۲)
                     constraints.HardRules.ForbidDuplicateDailyAssignments = true;
@@ -3712,7 +3714,8 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     WeeklyMaxWeight = constraints.SoftWeights.WeeklyMaxWeight,
                     MonthlyNightCapWeight = constraints.SoftWeights.MonthlyNightCapWeight
                 },
-                HolidayDates = new HashSet<DateTime>(constraints.HolidayDates)
+                HolidayDates = new HashSet<DateTime>(constraints.HolidayDates),
+                IncludeNightBeforeNonFridayHoliday = constraints.IncludeNightBeforeNonFridayHoliday
             };
 
             // تبدیل محدودیت‌های کاربران

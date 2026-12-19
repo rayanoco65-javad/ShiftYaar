@@ -1100,8 +1100,33 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 .Select(d => d.Date!.Value.Date)
                 .ToHashSet();
 
+            var departmentId = entity.User?.DepartmentId;
+            if (!departmentId.HasValue)
+            {
+                var requestUser = await _repositoryUser.GetByIdAsync(entity.UserId.Value);
+                departmentId = requestUser?.DepartmentId;
+            }
+
+            var includeNightBeforeNonFridayHoliday = true;
+            if (departmentId.HasValue && departmentId.Value > 0)
+            {
+                var (deptSettings, _) = await _deptSettingsRepository.GetByFilterAsync(
+                    new DepartmentSchedulingSettingsFilter
+                    {
+                        DepartmentId = departmentId.Value,
+                        PageNumber = 1,
+                        PageSize = 1
+                    },
+                    includes: Array.Empty<string>());
+                includeNightBeforeNonFridayHoliday =
+                    deptSettings.FirstOrDefault()?.IncludeNightBeforeNonFridayHoliday ?? true;
+            }
+
             bool IsHolidayNight(DateTime date) =>
-                HolidayWeekendNightRules.IsHolidayWeekendNight(date, holidays);
+                HolidayWeekendNightRules.IsHolidayWeekendNight(
+                    date,
+                    holidays,
+                    includeNightBeforeNonFridayHoliday);
 
             var isHolidayNight = IsHolidayNight(entity.RequestDate.Value.Date);
             if (!isHolidayNight)

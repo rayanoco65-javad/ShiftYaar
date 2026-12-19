@@ -17,7 +17,8 @@ public static class DepartmentNightQuotaCapacityCalculator
         Calculate(
             IEnumerable<Shift> departmentShifts,
             IReadOnlyCollection<DateTime> monthDates,
-            ISet<DateTime> holidayDates)
+            ISet<DateTime> holidayDates,
+            bool includeNightBeforeNonFridayHoliday = true)
     {
         var nightShifts = (departmentShifts ?? Enumerable.Empty<Shift>())
             .Where(s => s.Label == ShiftLabel.Night)
@@ -46,7 +47,7 @@ public static class DepartmentNightQuotaCapacityCalculator
             var dailyCapacity = isHoliday ? headcountPerHolidayNight : headcountPerRegularNight;
             totalNightSlots += dailyCapacity;
 
-            if (HolidayWeekendNightRules.IsHolidayWeekendNight(date, holidayDates))
+            if (HolidayWeekendNightRules.IsHolidayWeekendNight(date, holidayDates, includeNightBeforeNonFridayHoliday))
             {
                 holidayWeekendNightSlots += dailyCapacity;
             }

@@ -107,6 +107,11 @@ namespace ShiftYar.Application.DTOs.DepartmentModel
 
         /// <summary>اجازه شیفت شب در روز بعد از شب (null = بدون تغییر هنگام ویرایش)</summary>
         public bool? AllowNightShiftAfterNightShift { get; set; }
+
+        /// <summary>
+        /// آیا شب‌های قبل از تعطیل غیرجمعه هم جزو شب‌های تعطیل/آخرهفته محسوب شوند؟ (null = بدون تغییر هنگام ویرایش، پیش‌فرض در ایجاد true)
+        /// </summary>
+        public bool? IncludeNightBeforeNonFridayHoliday { get; set; }
     }
     public class DepartmentSchedulingSettingsDtoGet : DepartmentSchedulingSettingsDtoAdd
     {
