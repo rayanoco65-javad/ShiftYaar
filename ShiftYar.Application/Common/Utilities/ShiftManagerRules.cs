@@ -57,6 +57,9 @@ public static class ShiftManagerRules
         return (required, minL1);
     }
 
+    public static (int RequiredTotal, int MinLevel1) GetRequirement(ShiftRequirement shift, DateTime date, bool isHoliday) =>
+        shift.GetManagerRequirementForDate(date, isHoliday);
+
     public static (int RequiredTotal, int MinLevel1) GetRequirement(ShiftRequirement shift, ShiftConstraints? constraints)
     {
         if (constraints != null && !IsApplicable(constraints))
@@ -67,11 +70,23 @@ public static class ShiftManagerRules
         return GetRequirement(shift);
     }
 
-    public static bool RequiresAnyManager(ShiftRequirement shift)
+    public static (int RequiredTotal, int MinLevel1) GetRequirement(ShiftRequirement shift, ShiftConstraints? constraints, DateTime date)
     {
-        var (required, _) = GetRequirement(shift);
-        return required > 0;
+        if (constraints != null && !IsApplicable(constraints))
+        {
+            return (0, 0);
+        }
+
+        return shift.GetManagerRequirementForDate(date, constraints?.IsHoliday(date) ?? false);
     }
+
+    public static bool RequiresAnyManager(ShiftRequirement shift) =>
+        shift.ManagerRequiredCount > 0 ||
+        (shift.HolidayManagerRequiredCount ?? 0) > 0 ||
+        (shift.NonFridayHolidayManagerRequiredCount ?? 0) > 0;
+
+    public static bool RequiresAnyManager(ShiftRequirement shift, DateTime date, bool isHoliday) =>
+        GetRequirement(shift, date, isHoliday).RequiredTotal > 0;
 
     public static bool RequiresAnyManager(ShiftRequirement shift, ShiftConstraints? constraints)
     {
@@ -172,7 +187,7 @@ public static class ShiftManagerRules
             return false;
         }
 
-        var (requiredTotal, minLevel1) = GetRequirement(shiftReq, constraints);
+        var (requiredTotal, minLevel1) = GetRequirement(shiftReq, constraints, assignment.Date);
         if (requiredTotal <= 0)
         {
             return false;

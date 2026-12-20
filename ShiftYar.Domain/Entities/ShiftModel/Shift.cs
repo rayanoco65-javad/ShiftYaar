@@ -39,11 +39,23 @@ namespace ShiftYar.Domain.Entities.ShiftModel
         /// <summary>ساعات محاسبه‌شدهٔ عملکرد در روز تعطیل برای کاربر داخل طرح بهره‌وری.</summary>
         public double? HolidayProductivityPlanHours { get; set; }
 
-        /// <summary>حداقل تعداد مسئول شیفت در این نوبت (۰ = بدون الزام).</summary>
+        /// <summary>حداقل تعداد مسئول شیفت در این نوبت — روزهای غیرتعطیل (۰ = بدون الزام).</summary>
         public int ManagerRequiredCount { get; set; }
 
-        /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت (نباید از ManagerRequiredCount بیشتر باشد).</summary>
+        /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت — روزهای غیرتعطیل (نباید از ManagerRequiredCount بیشتر باشد).</summary>
         public int ManagerMinLevel1Count { get; set; }
+
+        /// <summary>حداقل تعداد مسئول شیفت در روزهای تعطیل جمعه (اختیاری؛ null = همان روز غیرتعطیل).</summary>
+        public int? HolidayManagerRequiredCount { get; set; }
+
+        /// <summary>حداقل تعداد مسئول سطح ۱ در روزهای تعطیل جمعه (اختیاری؛ null = همان روز غیرتعطیل).</summary>
+        public int? HolidayManagerMinLevel1Count { get; set; }
+
+        /// <summary>حداقل تعداد مسئول شیفت در روزهای تعطیل غیرجمعه (اختیاری؛ null = fallback به تعطیل جمعه و سپس غیرتعطیل).</summary>
+        public int? NonFridayHolidayManagerRequiredCount { get; set; }
+
+        /// <summary>حداقل تعداد مسئول سطح ۱ در روزهای تعطیل غیرجمعه (اختیاری؛ null = fallback به تعطیل جمعه و سپس غیرتعطیل).</summary>
+        public int? NonFridayHolidayManagerMinLevel1Count { get; set; }
 
         public ICollection<ShiftRequiredSpecialty>? RequiredSpecialties { get; set; }
         public ICollection<ShiftRequiredResponsibility>? RequiredResponsibilities { get; set; }

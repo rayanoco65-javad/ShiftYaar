@@ -22,10 +22,18 @@ namespace ShiftYar.Application.DTOs.ShiftModel
         public double? HolidayNonProductivityHours { get; set; }
         public double? WeekdayProductivityPlanHours { get; set; }
         public double? HolidayProductivityPlanHours { get; set; }
-        /// <summary>حداقل تعداد مسئول شیفت در این نوبت</summary>
+        /// <summary>حداقل تعداد مسئول شیفت در این نوبت (روزهای غیرتعطیل)</summary>
         public int ManagerRequiredCount { get; set; }
-        /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت</summary>
+        /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت (روزهای غیرتعطیل)</summary>
         public int ManagerMinLevel1Count { get; set; }
+        /// <summary>حداقل تعداد مسئول شیفت در روزهای تعطیل جمعه</summary>
+        public int? HolidayManagerRequiredCount { get; set; }
+        /// <summary>حداقل تعداد مسئول سطح ۱ در روزهای تعطیل جمعه</summary>
+        public int? HolidayManagerMinLevel1Count { get; set; }
+        /// <summary>حداقل تعداد مسئول شیفت در روزهای تعطیل غیرجمعه</summary>
+        public int? NonFridayHolidayManagerRequiredCount { get; set; }
+        /// <summary>حداقل تعداد مسئول سطح ۱ در روزهای تعطیل غیرجمعه</summary>
+        public int? NonFridayHolidayManagerMinLevel1Count { get; set; }
         public List<ShiftRequiredSpecialtyDto>? RequiredSpecialties { get; set; }
         public List<ShiftRequiredResponsibilityModel.ShiftRequiredResponsibilityDtoGet>? RequiredResponsibilities { get; set; }
     }
@@ -77,6 +85,13 @@ namespace ShiftYar.Application.DTOs.ShiftModel
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
+
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTottalCount { get; set; }
+        public int? NonFridayHolidayOnCallMaleCount { get; set; }
+        public int? NonFridayHolidayOnCallFemaleCount { get; set; }
+        public int? NonFridayHolidayOnCallTottalCount { get; set; }
     }
 
     //public class ShiftDtoGet

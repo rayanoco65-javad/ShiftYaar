@@ -29,5 +29,13 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequiredSpecialtyModel
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
+
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTottalCount { get; set; }
+
+        public int? NonFridayHolidayOnCallMaleCount { get; set; }
+        public int? NonFridayHolidayOnCallFemaleCount { get; set; }
+        public int? NonFridayHolidayOnCallTottalCount { get; set; }
     }
 }

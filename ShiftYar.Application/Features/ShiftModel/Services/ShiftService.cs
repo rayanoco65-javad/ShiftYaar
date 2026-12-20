@@ -108,6 +108,26 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     return ApiResponse<ShiftDtoGet>.Fail(managerError);
                 }
 
+                if (dto.HolidayManagerRequiredCount.HasValue || dto.HolidayManagerMinLevel1Count.HasValue)
+                {
+                    var holReq = dto.HolidayManagerRequiredCount ?? dto.ManagerRequiredCount;
+                    var holError = ShiftManagerRules.ValidateShiftManagerCounts(holReq, dto.HolidayManagerMinLevel1Count);
+                    if (holError != null)
+                    {
+                        return ApiResponse<ShiftDtoGet>.Fail(holError);
+                    }
+                }
+
+                if (dto.NonFridayHolidayManagerRequiredCount.HasValue || dto.NonFridayHolidayManagerMinLevel1Count.HasValue)
+                {
+                    var nonFriReq = dto.NonFridayHolidayManagerRequiredCount ?? dto.HolidayManagerRequiredCount ?? dto.ManagerRequiredCount;
+                    var nonFriError = ShiftManagerRules.ValidateShiftManagerCounts(nonFriReq, dto.NonFridayHolidayManagerMinLevel1Count);
+                    if (nonFriError != null)
+                    {
+                        return ApiResponse<ShiftDtoGet>.Fail(nonFriError);
+                    }
+                }
+
                 ShiftManagerRules.NormalizeShiftDto(
                     dto.ManagerRequiredCount,
                     dto.ManagerMinLevel1Count,
@@ -117,6 +137,22 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                 var shift = _mapper.Map<Shift>(dto);
                 shift.ManagerRequiredCount = required;
                 shift.ManagerMinLevel1Count = minL1;
+
+                if (dto.HolidayManagerRequiredCount.HasValue || dto.HolidayManagerMinLevel1Count.HasValue)
+                {
+                    var holReq = dto.HolidayManagerRequiredCount ?? required;
+                    ShiftManagerRules.NormalizeShiftDto(holReq, dto.HolidayManagerMinLevel1Count, out var hReq, out var hMinL1);
+                    shift.HolidayManagerRequiredCount = dto.HolidayManagerRequiredCount.HasValue ? hReq : null;
+                    shift.HolidayManagerMinLevel1Count = dto.HolidayManagerMinLevel1Count.HasValue ? hMinL1 : null;
+                }
+
+                if (dto.NonFridayHolidayManagerRequiredCount.HasValue || dto.NonFridayHolidayManagerMinLevel1Count.HasValue)
+                {
+                    var nonFriReq = dto.NonFridayHolidayManagerRequiredCount ?? shift.HolidayManagerRequiredCount ?? required;
+                    ShiftManagerRules.NormalizeShiftDto(nonFriReq, dto.NonFridayHolidayManagerMinLevel1Count, out var nfReq, out var nfMinL1);
+                    shift.NonFridayHolidayManagerRequiredCount = dto.NonFridayHolidayManagerRequiredCount.HasValue ? nfReq : null;
+                    shift.NonFridayHolidayManagerMinLevel1Count = dto.NonFridayHolidayManagerMinLevel1Count.HasValue ? nfMinL1 : null;
+                }
                 shift.CreateDate = DateTime.Now;
                 shift.TheUserId = Convert.ToInt16(_httpContextAccessor.HttpContext.User.FindFirst(ClaimTypes.NameIdentifier));
 
@@ -152,6 +188,28 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     return ApiResponse<ShiftDtoGet>.Fail(managerError);
                 }
 
+                var effectiveHolRequired = dto.HolidayManagerRequiredCount ?? shift.HolidayManagerRequiredCount;
+                var effectiveHolMinL1 = dto.HolidayManagerMinLevel1Count ?? shift.HolidayManagerMinLevel1Count;
+                if (effectiveHolRequired.HasValue || effectiveHolMinL1.HasValue)
+                {
+                    var holError = ShiftManagerRules.ValidateShiftManagerCounts(effectiveHolRequired ?? effectiveRequired, effectiveHolMinL1);
+                    if (holError != null)
+                    {
+                        return ApiResponse<ShiftDtoGet>.Fail(holError);
+                    }
+                }
+
+                var effectiveNonFriRequired = dto.NonFridayHolidayManagerRequiredCount ?? shift.NonFridayHolidayManagerRequiredCount;
+                var effectiveNonFriMinL1 = dto.NonFridayHolidayManagerMinLevel1Count ?? shift.NonFridayHolidayManagerMinLevel1Count;
+                if (effectiveNonFriRequired.HasValue || effectiveNonFriMinL1.HasValue)
+                {
+                    var nonFriError = ShiftManagerRules.ValidateShiftManagerCounts(effectiveNonFriRequired ?? effectiveHolRequired ?? effectiveRequired, effectiveNonFriMinL1);
+                    if (nonFriError != null)
+                    {
+                        return ApiResponse<ShiftDtoGet>.Fail(nonFriError);
+                    }
+                }
+
                 _mapper.Map(dto, shift);
 
                 if (dto.ManagerRequiredCount.HasValue || dto.ManagerMinLevel1Count.HasValue)
@@ -159,6 +217,20 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     ShiftManagerRules.NormalizeShiftDto(effectiveRequired, effectiveMinL1, out var required, out var minL1);
                     shift.ManagerRequiredCount = required;
                     shift.ManagerMinLevel1Count = minL1;
+                }
+
+                if (dto.HolidayManagerRequiredCount.HasValue || dto.HolidayManagerMinLevel1Count.HasValue)
+                {
+                    ShiftManagerRules.NormalizeShiftDto(effectiveHolRequired ?? effectiveRequired, effectiveHolMinL1, out var hReq, out var hMinL1);
+                    if (effectiveHolRequired.HasValue) shift.HolidayManagerRequiredCount = hReq;
+                    if (effectiveHolMinL1.HasValue) shift.HolidayManagerMinLevel1Count = hMinL1;
+                }
+
+                if (dto.NonFridayHolidayManagerRequiredCount.HasValue || dto.NonFridayHolidayManagerMinLevel1Count.HasValue)
+                {
+                    ShiftManagerRules.NormalizeShiftDto(effectiveNonFriRequired ?? effectiveHolRequired ?? effectiveRequired, effectiveNonFriMinL1, out var nfReq, out var nfMinL1);
+                    if (effectiveNonFriRequired.HasValue) shift.NonFridayHolidayManagerRequiredCount = nfReq;
+                    if (effectiveNonFriMinL1.HasValue) shift.NonFridayHolidayManagerMinLevel1Count = nfMinL1;
                 }
 
                 shift.UpdateDate = DateTime.Now;

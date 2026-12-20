@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -38,12 +38,28 @@ namespace ShiftYar.Application.DTOs.ShiftModel
         [Range(0.25, 48, ErrorMessage = "ساعات شیفت باید بین ۰٫۲۵ تا ۴۸ باشد.")]
         public double? HolidayProductivityPlanHours { get; set; }
 
-        /// <summary>حداقل تعداد مسئول شیفت در این نوبت (۰/null = بدون الزام)</summary>
+        /// <summary>حداقل تعداد مسئول شیفت در این نوبت — روزهای غیرتعطیل (۰/null = بدون الزام)</summary>
         [Range(0, 20, ErrorMessage = "تعداد مسئول شیفت باید بین ۰ تا ۲۰ باشد.")]
         public int? ManagerRequiredCount { get; set; }
 
-        /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت</summary>
+        /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت — روزهای غیرتعطیل</summary>
         [Range(0, 20, ErrorMessage = "تعداد مسئول سطح ۱ باید بین ۰ تا ۲۰ باشد.")]
         public int? ManagerMinLevel1Count { get; set; }
+
+        /// <summary>حداقل تعداد مسئول شیفت در روزهای تعطیل جمعه (اختیاری؛ null = همان روز غیرتعطیل)</summary>
+        [Range(0, 20, ErrorMessage = "تعداد مسئول شیفت باید بین ۰ تا ۲۰ باشد.")]
+        public int? HolidayManagerRequiredCount { get; set; }
+
+        /// <summary>حداقل تعداد مسئول سطح ۱ در روزهای تعطیل جمعه (اختیاری؛ null = همان روز غیرتعطیل)</summary>
+        [Range(0, 20, ErrorMessage = "تعداد مسئول سطح ۱ باید بین ۰ تا ۲۰ باشد.")]
+        public int? HolidayManagerMinLevel1Count { get; set; }
+
+        /// <summary>حداقل تعداد مسئول شیفت در روزهای تعطیل غیرجمعه (اختیاری؛ null = fallback به تعطیل جمعه و سپس غیرتعطیل)</summary>
+        [Range(0, 20, ErrorMessage = "تعداد مسئول شیفت باید بین ۰ تا ۲۰ باشد.")]
+        public int? NonFridayHolidayManagerRequiredCount { get; set; }
+
+        /// <summary>حداقل تعداد مسئول سطح ۱ در روزهای تعطیل غیرجمعه (اختیاری؛ null = fallback به تعطیل جمعه و سپس غیرتعطیل)</summary>
+        [Range(0, 20, ErrorMessage = "تعداد مسئول سطح ۱ باید بین ۰ تا ۲۰ باشد.")]
+        public int? NonFridayHolidayManagerMinLevel1Count { get; set; }
     }
 }

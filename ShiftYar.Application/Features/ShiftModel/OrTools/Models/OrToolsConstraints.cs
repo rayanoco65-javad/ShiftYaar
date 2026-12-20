@@ -129,6 +129,30 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public int DurationMinutes { get; set; } // مدت شیفت به دقیقه
         public int ManagerRequiredCount { get; set; }
         public int ManagerMinLevel1Count { get; set; }
+        public int? HolidayManagerRequiredCount { get; set; }
+        public int? HolidayManagerMinLevel1Count { get; set; }
+        public int? NonFridayHolidayManagerRequiredCount { get; set; }
+        public int? NonFridayHolidayManagerMinLevel1Count { get; set; }
+
+        public (int RequiredTotal, int MinLevel1) GetManagerRequirementForDate(DateTime date, bool isHoliday)
+        {
+            var dayType = ResolveDayStaffingType(date, isHoliday);
+            int required = dayType switch
+            {
+                DayStaffingType.NonFridayHoliday => NonFridayHolidayManagerRequiredCount ?? HolidayManagerRequiredCount ?? ManagerRequiredCount,
+                DayStaffingType.FridayHoliday => HolidayManagerRequiredCount ?? ManagerRequiredCount,
+                _ => ManagerRequiredCount
+            };
+            int minL1 = dayType switch
+            {
+                DayStaffingType.NonFridayHoliday => NonFridayHolidayManagerMinLevel1Count ?? HolidayManagerMinLevel1Count ?? ManagerMinLevel1Count,
+                DayStaffingType.FridayHoliday => HolidayManagerMinLevel1Count ?? ManagerMinLevel1Count,
+                _ => ManagerMinLevel1Count
+            };
+            required = Math.Max(0, required);
+            minL1 = Math.Clamp(Math.Max(0, minL1), 0, required);
+            return (required, minL1);
+        }
         public List<OrToolsSpecialtyRequirement> SpecialtyRequirements { get; set; } = new List<OrToolsSpecialtyRequirement>(); // نیازمندی‌های تخصصی
 
         // متغیرهای OR-Tools
@@ -158,6 +182,13 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTotalCount { get; set; }
 
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTotalCount { get; set; }
+        public int? NonFridayHolidayOnCallMaleCount { get; set; }
+        public int? NonFridayHolidayOnCallFemaleCount { get; set; }
+        public int? NonFridayHolidayOnCallTotalCount { get; set; }
+
         public Dictionary<DateTime, (int RequiredMaleCount, int RequiredFemaleCount, int RequiredTotalCount,
                 int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount)> DateOverrides { get; set; } = new();
 
@@ -168,26 +199,33 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
             {
                 return ov;
             }
-            return ForDay(isHoliday);
+            return ForDay(ResolveDayStaffingType(date, isHoliday));
         }
 
         public (int RequiredMaleCount, int RequiredFemaleCount, int RequiredTotalCount,
-                int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount) ForDay(bool isHoliday)
-        {
-            if (!isHoliday)
-            {
-                return (RequiredMaleCount, RequiredFemaleCount, RequiredTotalCount,
-                    OnCallMaleCount, OnCallFemaleCount, OnCallTotalCount);
-            }
+                int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount) ForDay(bool isHoliday) =>
+            ForDay(isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
 
-            return (
+        public (int RequiredMaleCount, int RequiredFemaleCount, int RequiredTotalCount,
+                int OnCallMaleCount, int OnCallFemaleCount, int OnCallTotalCount) ForDay(DayStaffingType dayType) => dayType switch
+        {
+            DayStaffingType.NonFridayHoliday => (
+                NonFridayHolidayRequiredMaleCount ?? HolidayRequiredMaleCount ?? RequiredMaleCount,
+                NonFridayHolidayRequiredFemaleCount ?? HolidayRequiredFemaleCount ?? RequiredFemaleCount,
+                NonFridayHolidayRequiredTotalCount ?? HolidayRequiredTotalCount ?? RequiredTotalCount,
+                NonFridayHolidayOnCallMaleCount ?? HolidayOnCallMaleCount ?? OnCallMaleCount,
+                NonFridayHolidayOnCallFemaleCount ?? HolidayOnCallFemaleCount ?? OnCallFemaleCount,
+                NonFridayHolidayOnCallTotalCount ?? HolidayOnCallTotalCount ?? OnCallTotalCount),
+            DayStaffingType.FridayHoliday => (
                 HolidayRequiredMaleCount ?? RequiredMaleCount,
                 HolidayRequiredFemaleCount ?? RequiredFemaleCount,
                 HolidayRequiredTotalCount ?? RequiredTotalCount,
                 HolidayOnCallMaleCount ?? OnCallMaleCount,
                 HolidayOnCallFemaleCount ?? OnCallFemaleCount,
-                HolidayOnCallTotalCount ?? OnCallTotalCount);
-        }
+                HolidayOnCallTotalCount ?? OnCallTotalCount),
+            _ => (RequiredMaleCount, RequiredFemaleCount, RequiredTotalCount,
+                OnCallMaleCount, OnCallFemaleCount, OnCallTotalCount)
+        };
     }
 
     /// <summary>

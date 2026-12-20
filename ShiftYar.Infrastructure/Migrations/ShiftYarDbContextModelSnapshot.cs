@@ -919,6 +919,12 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<TimeSpan?>("EndTime")
                         .HasColumnType("time");
 
+                    b.Property<int?>("HolidayManagerMinLevel1Count")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("HolidayManagerRequiredCount")
+                        .HasColumnType("int");
+
                     b.Property<double?>("HolidayNonProductivityHours")
                         .HasColumnType("float");
 
@@ -932,6 +938,12 @@ namespace ShiftYar.Infrastructure.Migrations
                         .HasColumnType("int");
 
                     b.Property<int>("ManagerRequiredCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayManagerMinLevel1Count")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayManagerRequiredCount")
                         .HasColumnType("int");
 
                     b.Property<TimeSpan?>("StartTime")
@@ -1027,6 +1039,15 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<int?>("HolidayRequiredTotalCount")
                         .HasColumnType("int");
 
+                    b.Property<int?>("NonFridayHolidayRequiredFemaleCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayRequiredMaleCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayRequiredTotalCount")
+                        .HasColumnType("int");
+
                     b.Property<int?>("RequiredFemaleCount")
                         .HasColumnType("int");
 
@@ -1086,6 +1107,24 @@ namespace ShiftYar.Infrastructure.Migrations
                         .HasColumnType("int");
 
                     b.Property<int?>("HolidayRequiredTottalCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayOnCallFemaleCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayOnCallMaleCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayOnCallTottalCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayRequiredFemaleCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayRequiredMaleCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NonFridayHolidayRequiredTottalCount")
                         .HasColumnType("int");
 
                     b.Property<int?>("OnCallFemaleCount")

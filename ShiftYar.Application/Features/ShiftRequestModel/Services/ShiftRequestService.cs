@@ -613,7 +613,10 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 "RequiredSpecialties");
 
             var matchingShifts = shifts.Where(s => s.Label == entity.ShiftLabel).ToList();
-            var anyShiftRequiresManager = matchingShifts.Any(s => s.ManagerRequiredCount > 0);
+            var anyShiftRequiresManager = matchingShifts.Any(s =>
+                s.ManagerRequiredCount > 0 ||
+                (s.HolidayManagerRequiredCount ?? 0) > 0 ||
+                (s.NonFridayHolidayManagerRequiredCount ?? 0) > 0);
 
             if (!anyShiftRequiresManager || !entity.User.SpecialtyId.HasValue)
             {
@@ -733,7 +736,7 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             var specialtyId = entity.User.SpecialtyId.Value;
 
             var capacity = ApprovedOnShiftCapacityValidator.ResolveCapacityForSpecialty(
-                shifts, shiftLabel, specialtyId, isHoliday);
+                shifts, shiftLabel, specialtyId, ShiftEnums.ResolveDayStaffingType(requestDate, isHoliday));
             if (capacity <= 0)
             {
                 return null;
@@ -921,13 +924,16 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 return null;
             }
 
+            var todayDayType = ShiftEnums.ResolveDayStaffingType(requestDate, isHolidayToday);
+            var yesterdayDayType = ShiftEnums.ResolveDayStaffingType(requestDate.AddDays(-1), isHolidayYesterday);
+
             var todayShiftDemand = ApprovedLeaveCapacityValidator.CalculateDailyShiftDemandForSpecialty(
-                shifts, specialtyId, isHolidayToday);
+                shifts, specialtyId, todayDayType);
             var yesterdayNightDemand = ApprovedLeaveCapacityValidator.CalculateNightShiftDemandForSpecialty(
-                shifts, specialtyId, isHolidayYesterday);
+                shifts, specialtyId, yesterdayDayType);
 
             var (specM, specE, specN, _) = ApprovedLeaveCapacityValidator.CalculateShiftDemandsByLabelForSpecialty(
-                shifts, specialtyId, isHolidayToday);
+                shifts, specialtyId, todayDayType);
 
             var (approvedSpecialtyRequests, _) = await _repository.GetByFilterAsync(
                 new SimpleFilter<ShiftRequest>(r =>

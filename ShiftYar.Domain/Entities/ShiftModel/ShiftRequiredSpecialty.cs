@@ -35,7 +35,7 @@ namespace ShiftYar.Domain.Entities.ShiftModel
         public int? OnCallFemaleCount { get; set; }
         public int? OnCallTottalCount { get; set; }
 
-        // --- روزهای تعطیل (اختیاری؛ null = همان غیرتعطیل) ---
+        // --- روزهای تعطیل (جمعه / پیش‌فرض تعطیل؛ null = همان غیرتعطیل) ---
         public int? HolidayRequiredMaleCount { get; set; }
         public int? HolidayRequiredFemaleCount { get; set; }
         public int? HolidayRequiredTottalCount { get; set; }
@@ -43,6 +43,15 @@ namespace ShiftYar.Domain.Entities.ShiftModel
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
+
+        // --- روزهای تعطیل غیرجمعه (اختیاری؛ null = fallback به Holiday* و سپس غیرتعطیل) ---
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTottalCount { get; set; }
+
+        public int? NonFridayHolidayOnCallMaleCount { get; set; }
+        public int? NonFridayHolidayOnCallFemaleCount { get; set; }
+        public int? NonFridayHolidayOnCallTottalCount { get; set; }
 
         public ShiftRequiredSpecialty()
         {
@@ -65,6 +74,12 @@ namespace ShiftYar.Domain.Entities.ShiftModel
             this.HolidayOnCallMaleCount = null;
             this.HolidayOnCallFemaleCount = null;
             this.HolidayOnCallTottalCount = null;
+            this.NonFridayHolidayRequiredMaleCount = null;
+            this.NonFridayHolidayRequiredFemaleCount = null;
+            this.NonFridayHolidayRequiredTottalCount = null;
+            this.NonFridayHolidayOnCallMaleCount = null;
+            this.NonFridayHolidayOnCallFemaleCount = null;
+            this.NonFridayHolidayOnCallTottalCount = null;
         }
     }
 }

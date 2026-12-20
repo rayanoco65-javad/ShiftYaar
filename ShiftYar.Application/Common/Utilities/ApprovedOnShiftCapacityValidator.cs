@@ -11,21 +11,28 @@ namespace ShiftYar.Application.Common.Utilities;
 /// </summary>
 public static class ApprovedOnShiftCapacityValidator
 {
-    public static int GetEffectiveRequiredTotalCount(ShiftRequiredSpecialty specialty, bool isHoliday)
-    {
-        if (isHoliday)
-        {
-            return specialty.HolidayRequiredTottalCount ?? specialty.RequiredTottalCount ?? 0;
-        }
+    public static int GetEffectiveRequiredTotalCount(ShiftRequiredSpecialty specialty, bool isHoliday) =>
+        GetEffectiveRequiredTotalCount(specialty, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
 
-        return specialty.RequiredTottalCount ?? 0;
-    }
+    public static int GetEffectiveRequiredTotalCount(ShiftRequiredSpecialty specialty, DayStaffingType dayType) => dayType switch
+    {
+        DayStaffingType.NonFridayHoliday => specialty.NonFridayHolidayRequiredTottalCount ?? specialty.HolidayRequiredTottalCount ?? specialty.RequiredTottalCount ?? 0,
+        DayStaffingType.FridayHoliday => specialty.HolidayRequiredTottalCount ?? specialty.RequiredTottalCount ?? 0,
+        _ => specialty.RequiredTottalCount ?? 0
+    };
 
     public static int ResolveCapacityForSpecialty(
         IEnumerable<Shift> shifts,
         ShiftLabel shiftLabel,
         int specialtyId,
-        bool isHoliday)
+        bool isHoliday) =>
+        ResolveCapacityForSpecialty(shifts, shiftLabel, specialtyId, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int ResolveCapacityForSpecialty(
+        IEnumerable<Shift> shifts,
+        ShiftLabel shiftLabel,
+        int specialtyId,
+        DayStaffingType dayType)
     {
         int? capacity = null;
         foreach (var shift in shifts.Where(s => s.Label == shiftLabel))
@@ -38,7 +45,7 @@ public static class ApprovedOnShiftCapacityValidator
                 continue;
             }
 
-            var dayCapacity = requirements.Sum(r => GetEffectiveRequiredTotalCount(r, isHoliday));
+            var dayCapacity = requirements.Sum(r => GetEffectiveRequiredTotalCount(r, dayType));
             capacity = capacity.HasValue ? Math.Max(capacity.Value, dayCapacity) : dayCapacity;
         }
 

@@ -1,5 +1,8 @@
+using ShiftYar.Application.Common.Utilities;
+using ShiftYar.Application.Features.ShiftModel.OrTools.Models;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
+using ShiftYar.Domain.Entities.ShiftModel;
 using Xunit;
 using static ShiftYar.Domain.Enums.ShiftModel.ShiftEnums;
 using static ShiftYar.Domain.Enums.UserModel.UserEnums;
@@ -137,5 +140,151 @@ public class HolidayStaffingRequirementTests
                 }
             }
         }
+    }
+
+    [Fact]
+    public void SpecialtyAndResponsibility_ForDate_DistinguishesFridayAndNonFridayHolidays_WithFallback()
+    {
+        var friday = new DateTime(2026, 12, 18); // Friday
+        var wednesday = new DateTime(2026, 12, 23); // Wednesday
+
+        var spec = new SpecialtyRequirement
+        {
+            RequiredTotalCount = 5,
+            HolidayRequiredTotalCount = 2,
+            NonFridayHolidayRequiredTotalCount = 3,
+            OnCallTotalCount = 1,
+            HolidayOnCallTotalCount = 2,
+            NonFridayHolidayOnCallTotalCount = null // should fall back to HolidayOnCallTotalCount (2)
+        };
+
+        Assert.Equal(5, spec.ForDate(wednesday, isHoliday: false).RequiredTotalCount);
+        Assert.Equal(2, spec.ForDate(friday, isHoliday: true).RequiredTotalCount);
+        Assert.Equal(3, spec.ForDate(wednesday, isHoliday: true).RequiredTotalCount);
+        Assert.Equal(2, spec.ForDate(wednesday, isHoliday: true).OnCallTotalCount);
+
+        var resp = new ResponsibilityRequirement
+        {
+            RequiredTotalCount = 4,
+            HolidayRequiredTotalCount = 1,
+            NonFridayHolidayRequiredTotalCount = 2
+        };
+
+        Assert.Equal(4, resp.ForDate(wednesday, isHoliday: false).RequiredTotalCount);
+        Assert.Equal(1, resp.ForDate(friday, isHoliday: true).RequiredTotalCount);
+        Assert.Equal(2, resp.ForDate(wednesday, isHoliday: true).RequiredTotalCount);
+
+        var respFallback = new ResponsibilityRequirement
+        {
+            RequiredTotalCount = 4,
+            HolidayRequiredTotalCount = 1,
+            NonFridayHolidayRequiredTotalCount = null
+        };
+        Assert.Equal(1, respFallback.ForDate(wednesday, isHoliday: true).RequiredTotalCount);
+    }
+
+    [Fact]
+    public void ShiftRequirement_GetManagerRequirementForDate_SupportsThreeDayTypesAndFallback()
+    {
+        var friday = new DateTime(2026, 12, 18);
+        var wednesday = new DateTime(2026, 12, 23);
+
+        var shift = new ShiftRequirement
+        {
+            ManagerRequiredCount = 3,
+            ManagerMinLevel1Count = 2,
+            HolidayManagerRequiredCount = 1,
+            HolidayManagerMinLevel1Count = 1,
+            NonFridayHolidayManagerRequiredCount = 2,
+            NonFridayHolidayManagerMinLevel1Count = null // falls back to HolidayManagerMinLevel1Count (1)
+        };
+
+        Assert.Equal((3, 2), shift.GetManagerRequirementForDate(wednesday, isHoliday: false));
+        Assert.Equal((1, 1), shift.GetManagerRequirementForDate(friday, isHoliday: true));
+        Assert.Equal((2, 1), shift.GetManagerRequirementForDate(wednesday, isHoliday: true));
+    }
+
+    [Fact]
+    public void OrToolsConstraints_SupportsThreeDayTypes()
+    {
+        var friday = new DateTime(2026, 12, 18);
+        var wednesday = new DateTime(2026, 12, 23);
+
+        var spec = new OrToolsSpecialtyRequirement
+        {
+            RequiredTotalCount = 6,
+            HolidayRequiredTotalCount = 2,
+            NonFridayHolidayRequiredTotalCount = 4
+        };
+        Assert.Equal(6, spec.ForDate(wednesday, isHoliday: false).RequiredTotalCount);
+        Assert.Equal(2, spec.ForDate(friday, isHoliday: true).RequiredTotalCount);
+        Assert.Equal(4, spec.ForDate(wednesday, isHoliday: true).RequiredTotalCount);
+
+        var shift = new OrToolsShiftRequirement
+        {
+            ManagerRequiredCount = 3,
+            ManagerMinLevel1Count = 1,
+            HolidayManagerRequiredCount = 1,
+            HolidayManagerMinLevel1Count = 1,
+            NonFridayHolidayManagerRequiredCount = 2,
+            NonFridayHolidayManagerMinLevel1Count = 2
+        };
+        Assert.Equal((3, 1), shift.GetManagerRequirementForDate(wednesday, isHoliday: false));
+        Assert.Equal((1, 1), shift.GetManagerRequirementForDate(friday, isHoliday: true));
+        Assert.Equal((2, 2), shift.GetManagerRequirementForDate(wednesday, isHoliday: true));
+    }
+
+    [Fact]
+    public void CapacityCalculators_DistinguishFridayAndNonFridayHolidays()
+    {
+        var friday = new DateTime(2026, 12, 18);
+        var wednesday = new DateTime(2026, 12, 23);
+        var thursday = new DateTime(2026, 12, 24);
+
+        var shifts = new List<Shift>
+        {
+            new()
+            {
+                Id = 1,
+                Label = ShiftLabel.Morning,
+                RequiredSpecialties =
+                [
+                    new ShiftRequiredSpecialty
+                    {
+                        SpecialtyId = 1,
+                        RequiredTottalCount = 5,
+                        HolidayRequiredTottalCount = 2,
+                        NonFridayHolidayRequiredTottalCount = 3
+                    }
+                ]
+            },
+            new()
+            {
+                Id = 2,
+                Label = ShiftLabel.Night,
+                RequiredSpecialties =
+                [
+                    new ShiftRequiredSpecialty
+                    {
+                        SpecialtyId = 1,
+                        RequiredTottalCount = 4,
+                        HolidayRequiredTottalCount = 1,
+                        NonFridayHolidayRequiredTottalCount = 2
+                    }
+                ]
+            }
+        };
+
+        var holidays = new HashSet<DateTime> { friday.Date, wednesday.Date };
+        var monthDates = new List<DateTime> { friday, wednesday, thursday };
+
+        var dayCap = DepartmentDayShiftQuotaCapacityCalculator.Calculate(ShiftLabel.Morning, shifts, monthDates, holidays);
+        // Friday (2) + Wednesday (3) + Thursday regular (5) = 10 total, 5 holiday
+        Assert.Equal(10, dayCap.TotalShiftSlots);
+        Assert.Equal(5, dayCap.HolidayShiftSlots);
+
+        var nightCap = DepartmentNightQuotaCapacityCalculator.Calculate(shifts, monthDates, holidays);
+        // Friday (1) + Wednesday (2) + Thursday regular (4) = 7 total
+        Assert.Equal(7, nightCap.TotalNightSlots);
     }
 }

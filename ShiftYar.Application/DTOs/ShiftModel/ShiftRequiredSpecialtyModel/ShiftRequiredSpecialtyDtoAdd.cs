@@ -33,5 +33,16 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequiredSpecialtyModel
         public int? HolidayOnCallMaleCount { get; set; }
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTottalCount { get; set; }
+
+        // روزهای تعطیل غیرجمعه (اختیاری؛ در صورت خالی بودن به تعطیل جمعه و سپس غیرتعطیل fallback می‌شود)
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+
+        [Range(0, int.MaxValue, ErrorMessage = "تعداد مورد نیاز تعطیل غیرجمعه نمی‌تواند منفی باشد")]
+        public int? NonFridayHolidayRequiredTottalCount { get; set; }
+
+        public int? NonFridayHolidayOnCallMaleCount { get; set; }
+        public int? NonFridayHolidayOnCallFemaleCount { get; set; }
+        public int? NonFridayHolidayOnCallTottalCount { get; set; }
     }
 }

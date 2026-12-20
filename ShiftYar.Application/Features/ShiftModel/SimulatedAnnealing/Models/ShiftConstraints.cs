@@ -344,6 +344,31 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         /// <summary>حداقل تعداد مسئول سطح ۱ در این نوبت.</summary>
         public int ManagerMinLevel1Count { get; set; }
 
+        public int? HolidayManagerRequiredCount { get; set; }
+        public int? HolidayManagerMinLevel1Count { get; set; }
+        public int? NonFridayHolidayManagerRequiredCount { get; set; }
+        public int? NonFridayHolidayManagerMinLevel1Count { get; set; }
+
+        public (int RequiredTotal, int MinLevel1) GetManagerRequirementForDate(DateTime date, bool isHoliday)
+        {
+            var dayType = ResolveDayStaffingType(date, isHoliday);
+            int required = dayType switch
+            {
+                DayStaffingType.NonFridayHoliday => NonFridayHolidayManagerRequiredCount ?? HolidayManagerRequiredCount ?? ManagerRequiredCount,
+                DayStaffingType.FridayHoliday => HolidayManagerRequiredCount ?? ManagerRequiredCount,
+                _ => ManagerRequiredCount
+            };
+            int minL1 = dayType switch
+            {
+                DayStaffingType.NonFridayHoliday => NonFridayHolidayManagerMinLevel1Count ?? HolidayManagerMinLevel1Count ?? ManagerMinLevel1Count,
+                DayStaffingType.FridayHoliday => HolidayManagerMinLevel1Count ?? ManagerMinLevel1Count,
+                _ => ManagerMinLevel1Count
+            };
+            required = Math.Max(0, required);
+            minL1 = Math.Clamp(Math.Max(0, minL1), 0, required);
+            return (required, minL1);
+        }
+
         public List<SpecialtyRequirement> SpecialtyRequirements { get; set; } = new List<SpecialtyRequirement>();
         public List<ResponsibilityRequirement> ResponsibilityRequirements { get; set; } = new List<ResponsibilityRequirement>();
     }
@@ -373,6 +398,13 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public int? HolidayOnCallFemaleCount { get; set; }
         public int? HolidayOnCallTotalCount { get; set; }
 
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTotalCount { get; set; }
+        public int? NonFridayHolidayOnCallMaleCount { get; set; }
+        public int? NonFridayHolidayOnCallFemaleCount { get; set; }
+        public int? NonFridayHolidayOnCallTotalCount { get; set; }
+
         /// <summary>تنظیم تعداد روزانه اختصاصی (مثلاً در صورت کاهش ظرفیت نقش اختیاری در یک تاریخ مشخص)</summary>
         public Dictionary<DateTime, SpecialtyDayCounts> DateOverrides { get; set; } = new Dictionary<DateTime, SpecialtyDayCounts>();
 
@@ -382,30 +414,36 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
             {
                 return overrideCounts;
             }
-            return ForDay(isHoliday);
+            return ForDay(ResolveDayStaffingType(date, isHoliday));
         }
 
-        public SpecialtyDayCounts ForDay(bool isHoliday)
-        {
-            if (!isHoliday)
-            {
-                return new SpecialtyDayCounts(
-                    RequiredMaleCount,
-                    RequiredFemaleCount,
-                    RequiredTotalCount,
-                    OnCallMaleCount,
-                    OnCallFemaleCount,
-                    OnCallTotalCount);
-            }
+        public SpecialtyDayCounts ForDay(bool isHoliday) =>
+            ForDay(isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
 
-            return new SpecialtyDayCounts(
+        public SpecialtyDayCounts ForDay(DayStaffingType dayType) => dayType switch
+        {
+            DayStaffingType.NonFridayHoliday => new SpecialtyDayCounts(
+                NonFridayHolidayRequiredMaleCount ?? HolidayRequiredMaleCount ?? RequiredMaleCount,
+                NonFridayHolidayRequiredFemaleCount ?? HolidayRequiredFemaleCount ?? RequiredFemaleCount,
+                NonFridayHolidayRequiredTotalCount ?? HolidayRequiredTotalCount ?? RequiredTotalCount,
+                NonFridayHolidayOnCallMaleCount ?? HolidayOnCallMaleCount ?? OnCallMaleCount,
+                NonFridayHolidayOnCallFemaleCount ?? HolidayOnCallFemaleCount ?? OnCallFemaleCount,
+                NonFridayHolidayOnCallTotalCount ?? HolidayOnCallTotalCount ?? OnCallTotalCount),
+            DayStaffingType.FridayHoliday => new SpecialtyDayCounts(
                 HolidayRequiredMaleCount ?? RequiredMaleCount,
                 HolidayRequiredFemaleCount ?? RequiredFemaleCount,
                 HolidayRequiredTotalCount ?? RequiredTotalCount,
                 HolidayOnCallMaleCount ?? OnCallMaleCount,
                 HolidayOnCallFemaleCount ?? OnCallFemaleCount,
-                HolidayOnCallTotalCount ?? OnCallTotalCount);
-        }
+                HolidayOnCallTotalCount ?? OnCallTotalCount),
+            _ => new SpecialtyDayCounts(
+                RequiredMaleCount,
+                RequiredFemaleCount,
+                RequiredTotalCount,
+                OnCallMaleCount,
+                OnCallFemaleCount,
+                OnCallTotalCount)
+        };
     }
 
     /// <summary>نیازمندی مؤثر تخصص برای یک روز مشخص (تعطیل یا غیرتعطیل)</summary>
@@ -438,6 +476,10 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public int? HolidayRequiredFemaleCount { get; set; }
         public int? HolidayRequiredTotalCount { get; set; }
 
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTotalCount { get; set; }
+
         /// <summary>تنظیم تعداد روزانه اختصاصی پس از پیش‌بررسی نقش‌های اختیاری</summary>
         public Dictionary<DateTime, ResponsibilityDayCounts> DateOverrides { get; set; } = new Dictionary<DateTime, ResponsibilityDayCounts>();
 
@@ -447,24 +489,27 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
             {
                 return overrideCounts;
             }
-            return ForDay(isHoliday);
+            return ForDay(ResolveDayStaffingType(date, isHoliday));
         }
 
-        public ResponsibilityDayCounts ForDay(bool isHoliday)
-        {
-            if (!isHoliday)
-            {
-                return new ResponsibilityDayCounts(
-                    RequiredMaleCount,
-                    RequiredFemaleCount,
-                    RequiredTotalCount);
-            }
+        public ResponsibilityDayCounts ForDay(bool isHoliday) =>
+            ForDay(isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
 
-            return new ResponsibilityDayCounts(
+        public ResponsibilityDayCounts ForDay(DayStaffingType dayType) => dayType switch
+        {
+            DayStaffingType.NonFridayHoliday => new ResponsibilityDayCounts(
+                NonFridayHolidayRequiredMaleCount ?? HolidayRequiredMaleCount ?? RequiredMaleCount,
+                NonFridayHolidayRequiredFemaleCount ?? HolidayRequiredFemaleCount ?? RequiredFemaleCount,
+                NonFridayHolidayRequiredTotalCount ?? HolidayRequiredTotalCount ?? RequiredTotalCount),
+            DayStaffingType.FridayHoliday => new ResponsibilityDayCounts(
                 HolidayRequiredMaleCount ?? RequiredMaleCount,
                 HolidayRequiredFemaleCount ?? RequiredFemaleCount,
-                HolidayRequiredTotalCount ?? RequiredTotalCount);
-        }
+                HolidayRequiredTotalCount ?? RequiredTotalCount),
+            _ => new ResponsibilityDayCounts(
+                RequiredMaleCount,
+                RequiredFemaleCount,
+                RequiredTotalCount)
+        };
     }
 
     /// <summary>نیازمندی مؤثر مسئولیت برای یک روز مشخص (تعطیل یا غیرتعطیل)</summary>

@@ -19,17 +19,26 @@ public static class DepartmentDayShiftQuotaCapacityCalculator
             .Where(s => s.Label == shiftLabel)
             .ToList();
 
-        var headcountPerRegularDay = SumRequiredHeadcount(labelShifts, isHoliday: false);
-        var headcountPerHolidayDay = SumRequiredHeadcount(labelShifts, isHoliday: true);
+        var headcountPerRegularDay = SumRequiredHeadcount(labelShifts, DayStaffingType.Regular);
+        var headcountPerFridayHolidayDay = SumRequiredHeadcount(labelShifts, DayStaffingType.FridayHoliday);
+        var headcountPerNonFridayHolidayDay = SumRequiredHeadcount(labelShifts, DayStaffingType.NonFridayHoliday);
 
-        if (headcountPerRegularDay <= 0 && headcountPerHolidayDay <= 0)
+        if (headcountPerRegularDay <= 0 && headcountPerFridayHolidayDay <= 0 && headcountPerNonFridayHolidayDay <= 0)
         {
             headcountPerRegularDay = 1;
-            headcountPerHolidayDay = 1;
+            headcountPerFridayHolidayDay = 1;
+            headcountPerNonFridayHolidayDay = 1;
         }
-        else if (headcountPerHolidayDay <= 0)
+        else
         {
-            headcountPerHolidayDay = headcountPerRegularDay;
+            if (headcountPerFridayHolidayDay <= 0)
+            {
+                headcountPerFridayHolidayDay = headcountPerRegularDay;
+            }
+            if (headcountPerNonFridayHolidayDay <= 0)
+            {
+                headcountPerNonFridayHolidayDay = headcountPerFridayHolidayDay;
+            }
         }
 
         var distinctDays = monthDates.Select(d => d.Date).Distinct().OrderBy(d => d).ToList();
@@ -39,7 +48,13 @@ public static class DepartmentDayShiftQuotaCapacityCalculator
         foreach (var date in distinctDays)
         {
             var isHoliday = holidayDates.Contains(date);
-            var dailyCapacity = isHoliday ? headcountPerHolidayDay : headcountPerRegularDay;
+            var dayType = ResolveDayStaffingType(date, isHoliday);
+            var dailyCapacity = dayType switch
+            {
+                DayStaffingType.NonFridayHoliday => headcountPerNonFridayHolidayDay,
+                DayStaffingType.FridayHoliday => headcountPerFridayHolidayDay,
+                _ => headcountPerRegularDay
+            };
             totalShiftSlots += dailyCapacity;
             if (isHoliday)
             {
@@ -47,17 +62,17 @@ public static class DepartmentDayShiftQuotaCapacityCalculator
             }
         }
 
-        return (totalShiftSlots, holidayShiftSlots, headcountPerRegularDay, headcountPerHolidayDay);
+        return (totalShiftSlots, holidayShiftSlots, headcountPerRegularDay, headcountPerFridayHolidayDay);
     }
 
-    private static int SumRequiredHeadcount(IReadOnlyCollection<Shift> labelShifts, bool isHoliday)
+    private static int SumRequiredHeadcount(IReadOnlyCollection<Shift> labelShifts, DayStaffingType dayType)
     {
         var sum = 0;
         foreach (var shift in labelShifts)
         {
             foreach (var requirement in shift.RequiredSpecialties ?? Enumerable.Empty<ShiftRequiredSpecialty>())
             {
-                sum += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(requirement, isHoliday);
+                sum += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(requirement, dayType);
             }
         }
 

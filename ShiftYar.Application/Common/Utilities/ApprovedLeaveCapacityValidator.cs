@@ -19,15 +19,15 @@ namespace ShiftYar.Application.Common.Utilities;
 /// </summary>
 public static class ApprovedLeaveCapacityValidator
 {
-    public static int GetEffectiveRequiredTotalCount(ShiftRequiredSpecialty specialty, bool isHoliday)
-    {
-        if (isHoliday)
-        {
-            return specialty.HolidayRequiredTottalCount ?? specialty.RequiredTottalCount ?? 0;
-        }
+    public static int GetEffectiveRequiredTotalCount(ShiftRequiredSpecialty specialty, bool isHoliday) =>
+        GetEffectiveRequiredTotalCount(specialty, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
 
-        return specialty.RequiredTottalCount ?? 0;
-    }
+    public static int GetEffectiveRequiredTotalCount(ShiftRequiredSpecialty specialty, DayStaffingType dayType) => dayType switch
+    {
+        DayStaffingType.NonFridayHoliday => specialty.NonFridayHolidayRequiredTottalCount ?? specialty.HolidayRequiredTottalCount ?? specialty.RequiredTottalCount ?? 0,
+        DayStaffingType.FridayHoliday => specialty.HolidayRequiredTottalCount ?? specialty.RequiredTottalCount ?? 0,
+        _ => specialty.RequiredTottalCount ?? 0
+    };
 
     /// <summary>
     /// بررسی صلاحیت پرسنل برای شیفت لانگ صبح+عصر.
@@ -90,7 +90,13 @@ public static class ApprovedLeaveCapacityValidator
     public static (int morningDemand, int eveningDemand, int nightDemand, int otherDemand) CalculateShiftDemandsByLabelForSpecialty(
         IEnumerable<Shift> shifts,
         int specialtyId,
-        bool isHoliday)
+        bool isHoliday) =>
+        CalculateShiftDemandsByLabelForSpecialty(shifts, specialtyId, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static (int morningDemand, int eveningDemand, int nightDemand, int otherDemand) CalculateShiftDemandsByLabelForSpecialty(
+        IEnumerable<Shift> shifts,
+        int specialtyId,
+        DayStaffingType dayType)
     {
         int morning = 0, evening = 0, night = 0, other = 0;
         foreach (var shift in shifts)
@@ -102,7 +108,7 @@ public static class ApprovedLeaveCapacityValidator
             var shiftReqTotal = 0;
             foreach (var req in reqs)
             {
-                shiftReqTotal += GetEffectiveRequiredTotalCount(req, isHoliday);
+                shiftReqTotal += GetEffectiveRequiredTotalCount(req, dayType);
             }
 
             var label = shift.Label ?? ShiftLabelResolver.InferLabelFromStartTime(shift);
@@ -365,7 +371,13 @@ public static class ApprovedLeaveCapacityValidator
     public static int CalculateDailyShiftDemandForSpecialty(
         IEnumerable<Shift> shifts,
         int specialtyId,
-        bool isHoliday)
+        bool isHoliday) =>
+        CalculateDailyShiftDemandForSpecialty(shifts, specialtyId, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int CalculateDailyShiftDemandForSpecialty(
+        IEnumerable<Shift> shifts,
+        int specialtyId,
+        DayStaffingType dayType)
     {
         var total = 0;
         foreach (var shift in shifts)
@@ -376,7 +388,7 @@ public static class ApprovedLeaveCapacityValidator
             {
                 foreach (var req in reqs)
                 {
-                    total += GetEffectiveRequiredTotalCount(req, isHoliday);
+                    total += GetEffectiveRequiredTotalCount(req, dayType);
                 }
             }
         }
@@ -389,7 +401,13 @@ public static class ApprovedLeaveCapacityValidator
     public static int CalculateNightShiftDemandForSpecialty(
         IEnumerable<Shift> shifts,
         int specialtyId,
-        bool isHoliday)
+        bool isHoliday) =>
+        CalculateNightShiftDemandForSpecialty(shifts, specialtyId, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int CalculateNightShiftDemandForSpecialty(
+        IEnumerable<Shift> shifts,
+        int specialtyId,
+        DayStaffingType dayType)
     {
         var total = 0;
         foreach (var shift in shifts)
@@ -403,7 +421,7 @@ public static class ApprovedLeaveCapacityValidator
                 {
                     foreach (var req in reqs)
                     {
-                        total += GetEffectiveRequiredTotalCount(req, isHoliday);
+                        total += GetEffectiveRequiredTotalCount(req, dayType);
                     }
                 }
             }

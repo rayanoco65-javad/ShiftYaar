@@ -39,6 +39,10 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                 {
                     shiftReq.ManagerRequiredCount = 0;
                     shiftReq.ManagerMinLevel1Count = 0;
+                    shiftReq.HolidayManagerRequiredCount = null;
+                    shiftReq.HolidayManagerMinLevel1Count = null;
+                    shiftReq.NonFridayHolidayManagerRequiredCount = null;
+                    shiftReq.NonFridayHolidayManagerMinLevel1Count = null;
                 }
             }
 
@@ -71,7 +75,13 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                                 HolidayRequiredTotalCount = group.Any(r => r.HolidayRequiredTotalCount.HasValue) ? group.Sum(r => r.HolidayRequiredTotalCount ?? 0) : null,
                                 HolidayOnCallMaleCount = group.Any(r => r.HolidayOnCallMaleCount.HasValue) ? group.Sum(r => r.HolidayOnCallMaleCount ?? 0) : null,
                                 HolidayOnCallFemaleCount = group.Any(r => r.HolidayOnCallFemaleCount.HasValue) ? group.Sum(r => r.HolidayOnCallFemaleCount ?? 0) : null,
-                                HolidayOnCallTotalCount = group.Any(r => r.HolidayOnCallTotalCount.HasValue) ? group.Sum(r => r.HolidayOnCallTotalCount ?? 0) : null
+                                HolidayOnCallTotalCount = group.Any(r => r.HolidayOnCallTotalCount.HasValue) ? group.Sum(r => r.HolidayOnCallTotalCount ?? 0) : null,
+                                NonFridayHolidayRequiredMaleCount = group.Any(r => r.NonFridayHolidayRequiredMaleCount.HasValue) ? group.Sum(r => r.NonFridayHolidayRequiredMaleCount ?? 0) : null,
+                                NonFridayHolidayRequiredFemaleCount = group.Any(r => r.NonFridayHolidayRequiredFemaleCount.HasValue) ? group.Sum(r => r.NonFridayHolidayRequiredFemaleCount ?? 0) : null,
+                                NonFridayHolidayRequiredTotalCount = group.Any(r => r.NonFridayHolidayRequiredTotalCount.HasValue) ? group.Sum(r => r.NonFridayHolidayRequiredTotalCount ?? 0) : null,
+                                NonFridayHolidayOnCallMaleCount = group.Any(r => r.NonFridayHolidayOnCallMaleCount.HasValue) ? group.Sum(r => r.NonFridayHolidayOnCallMaleCount ?? 0) : null,
+                                NonFridayHolidayOnCallFemaleCount = group.Any(r => r.NonFridayHolidayOnCallFemaleCount.HasValue) ? group.Sum(r => r.NonFridayHolidayOnCallFemaleCount ?? 0) : null,
+                                NonFridayHolidayOnCallTotalCount = group.Any(r => r.NonFridayHolidayOnCallTotalCount.HasValue) ? group.Sum(r => r.NonFridayHolidayOnCallTotalCount ?? 0) : null
                             });
                         }
                     }

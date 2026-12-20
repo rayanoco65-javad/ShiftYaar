@@ -27,10 +27,15 @@ namespace ShiftYar.Domain.Entities.ShiftModel
         public int? RequiredFemaleCount { get; set; }
         public int? RequiredTotalCount { get; set; }
 
-        // --- روزهای تعطیل (اختیاری؛ اگر خالی باشد همان روز عادی اعمال می‌شود) ---
+        // --- روزهای تعطیل (جمعه / پیش‌فرض تعطیل؛ اگر خالی باشد همان روز عادی اعمال می‌شود) ---
         public int? HolidayRequiredMaleCount { get; set; }
         public int? HolidayRequiredFemaleCount { get; set; }
         public int? HolidayRequiredTotalCount { get; set; }
+
+        // --- روزهای تعطیل غیرجمعه (اختیاری؛ اگر خالی باشد به Holiday* و سپس روز عادی fallback می‌شود) ---
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTotalCount { get; set; }
 
         public ShiftRequiredResponsibility()
         {
@@ -45,6 +50,9 @@ namespace ShiftYar.Domain.Entities.ShiftModel
             this.HolidayRequiredMaleCount = null;
             this.HolidayRequiredFemaleCount = null;
             this.HolidayRequiredTotalCount = null;
+            this.NonFridayHolidayRequiredMaleCount = null;
+            this.NonFridayHolidayRequiredFemaleCount = null;
+            this.NonFridayHolidayRequiredTotalCount = null;
         }
     }
 }

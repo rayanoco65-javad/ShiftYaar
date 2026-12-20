@@ -26,7 +26,11 @@ namespace ShiftYar.Application.Common.Mappings
             // so partial updates don't wipe values via AutoMapper.
             CreateMap<ShiftDtoAdd, Shift>()
                 .ForMember(dest => dest.ManagerRequiredCount, opt => opt.Ignore())
-                .ForMember(dest => dest.ManagerMinLevel1Count, opt => opt.Ignore());
+                .ForMember(dest => dest.ManagerMinLevel1Count, opt => opt.Ignore())
+                .ForMember(dest => dest.HolidayManagerRequiredCount, opt => opt.Ignore())
+                .ForMember(dest => dest.HolidayManagerMinLevel1Count, opt => opt.Ignore())
+                .ForMember(dest => dest.NonFridayHolidayManagerRequiredCount, opt => opt.Ignore())
+                .ForMember(dest => dest.NonFridayHolidayManagerMinLevel1Count, opt => opt.Ignore());
         }
     }
 }

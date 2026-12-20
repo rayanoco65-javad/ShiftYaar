@@ -548,11 +548,24 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                         }
                     }
 
-                    // الزام حضور مسئول شیفت (سطح ۱ و کل مسئولین)
-                    if (shift.ManagerRequiredCount > 0 || shift.ManagerMinLevel1Count > 0)
+                    // الزام حضور مسئول شیفت (سطح ۱ و کل مسئولین) با تفکیک نوع روز
+                    if (shift.ManagerRequiredCount > 0 ||
+                        shift.ManagerMinLevel1Count > 0 ||
+                        (shift.HolidayManagerRequiredCount ?? 0) > 0 ||
+                        (shift.HolidayManagerMinLevel1Count ?? 0) > 0 ||
+                        (shift.NonFridayHolidayManagerRequiredCount ?? 0) > 0 ||
+                        (shift.NonFridayHolidayManagerMinLevel1Count ?? 0) > 0)
                     {
                         for (int dateIndex = 0; dateIndex < _constraints.NumDays; dateIndex++)
                         {
+                            var date = _constraints.StartDate.AddDays(dateIndex);
+                            var (reqManagerCount, reqMinLevel1Count) = shift.GetManagerRequirementForDate(
+                                date,
+                                _constraints.IsHolidayDayIndex(dateIndex));
+
+                            if (reqManagerCount <= 0 && reqMinLevel1Count <= 0)
+                                continue;
+
                             var managerVars = new List<IntVar>();
                             var level1Vars = new List<IntVar>();
                             for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
@@ -568,14 +581,14 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                                 }
                             }
 
-                            if (shift.ManagerRequiredCount > 0 && managerVars.Count >= shift.ManagerRequiredCount)
+                            if (reqManagerCount > 0 && managerVars.Count >= reqManagerCount)
                             {
-                                model.Add(LinearExpr.Sum(managerVars) >= shift.ManagerRequiredCount);
+                                model.Add(LinearExpr.Sum(managerVars) >= reqManagerCount);
                             }
 
-                            if (shift.ManagerMinLevel1Count > 0 && level1Vars.Count >= shift.ManagerMinLevel1Count)
+                            if (reqMinLevel1Count > 0 && level1Vars.Count >= reqMinLevel1Count)
                             {
-                                model.Add(LinearExpr.Sum(level1Vars) >= shift.ManagerMinLevel1Count);
+                                model.Add(LinearExpr.Sum(level1Vars) >= reqMinLevel1Count);
                             }
                         }
                     }

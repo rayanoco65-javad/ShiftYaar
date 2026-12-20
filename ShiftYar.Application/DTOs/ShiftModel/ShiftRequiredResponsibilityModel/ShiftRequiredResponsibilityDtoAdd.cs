@@ -26,5 +26,12 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequiredResponsibilityModel
 
         [Range(0, int.MaxValue, ErrorMessage = "تعداد مورد نیاز تعطیل نمی‌تواند منفی باشد")]
         public int? HolidayRequiredTotalCount { get; set; }
+
+        // روزهای تعطیل غیرجمعه (اختیاری؛ در صورت خالی بودن به تعطیل جمعه و سپس غیرتعطیل fallback می‌شود)
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+
+        [Range(0, int.MaxValue, ErrorMessage = "تعداد مورد نیاز تعطیل غیرجمعه نمی‌تواند منفی باشد")]
+        public int? NonFridayHolidayRequiredTotalCount { get; set; }
     }
 }

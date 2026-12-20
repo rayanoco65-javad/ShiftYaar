@@ -78,5 +78,26 @@ namespace ShiftYar.Domain.Enums.ShiftModel
             OvertimeAvoiding = 1, // گریزان از اضافه کار - سابقه کمتر = اضافه کار بیشتر (محافظت از با‌سابقه‌ها)
             Neutral = 2           // خنثی - توزیع مساوی اضافه کار
         }
+
+        /// <summary>
+        /// نوع روز برای تعیین تعداد نفرات مورد نیاز شیفت:
+        /// غیرتعطیل، تعطیل جمعه، یا تعطیل غیرجمعه.
+        /// </summary>
+        public enum DayStaffingType
+        {
+            Regular = 0,
+            FridayHoliday = 1,
+            NonFridayHoliday = 2
+        }
+
+        public static DayStaffingType ResolveDayStaffingType(DateTime date, bool isHoliday)
+        {
+            if (!isHoliday)
+                return DayStaffingType.Regular;
+
+            return date.DayOfWeek == DayOfWeek.Friday
+                ? DayStaffingType.FridayHoliday
+                : DayStaffingType.NonFridayHoliday;
+        }
     }
 }

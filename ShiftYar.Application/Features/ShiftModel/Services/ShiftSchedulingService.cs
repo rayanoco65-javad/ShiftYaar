@@ -2766,7 +2766,25 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 Math.Max(0, shift.ManagerMinLevel1Count),
                                 0,
                                 Math.Max(0, shift.ManagerRequiredCount))
-                            : 0
+                            : 0,
+                        HolidayManagerRequiredCount = isLevelBased && shift.HolidayManagerRequiredCount.HasValue
+                            ? Math.Max(0, shift.HolidayManagerRequiredCount.Value)
+                            : null,
+                        HolidayManagerMinLevel1Count = isLevelBased && shift.HolidayManagerMinLevel1Count.HasValue
+                            ? Math.Clamp(
+                                Math.Max(0, shift.HolidayManagerMinLevel1Count.Value),
+                                0,
+                                Math.Max(0, shift.HolidayManagerRequiredCount ?? shift.ManagerRequiredCount))
+                            : null,
+                        NonFridayHolidayManagerRequiredCount = isLevelBased && shift.NonFridayHolidayManagerRequiredCount.HasValue
+                            ? Math.Max(0, shift.NonFridayHolidayManagerRequiredCount.Value)
+                            : null,
+                        NonFridayHolidayManagerMinLevel1Count = isLevelBased && shift.NonFridayHolidayManagerMinLevel1Count.HasValue
+                            ? Math.Clamp(
+                                Math.Max(0, shift.NonFridayHolidayManagerMinLevel1Count.Value),
+                                0,
+                                Math.Max(0, shift.NonFridayHolidayManagerRequiredCount ?? shift.HolidayManagerRequiredCount ?? shift.ManagerRequiredCount))
+                            : null
                     };
                     var durationHours = CalculateShiftDurationHours(shiftRequirement.StartTime, shiftRequirement.EndTime);
                     shiftRequirement.DurationHours = durationHours;
@@ -2784,8 +2802,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
 
                             int reqMale, reqFemale, reqTotal;
                             int? holMale, holFemale, holTotal;
+                            int? nonFriHolMale, nonFriHolFemale, nonFriHolTotal;
                             int onCallMale, onCallFemale, onCallTotal;
                             int? holOnCallMale, holOnCallFemale, holOnCallTotal;
+                            int? nonFriHolOnCallMale, nonFriHolOnCallFemale, nonFriHolOnCallTotal;
 
                             if (respReqs.Any())
                             {
@@ -2801,6 +2821,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 holFemale = generalReq?.HolidayRequiredFemaleCount ?? (respReqs.Any(r => r.HolidayRequiredFemaleCount.HasValue) ? respReqs.Sum(r => r.HolidayRequiredFemaleCount ?? 0) : null);
                                 holTotal = generalReq?.HolidayRequiredTottalCount ?? (respReqs.Any(r => r.HolidayRequiredTottalCount.HasValue) ? respReqs.Sum(r => r.HolidayRequiredTottalCount ?? 0) : null);
 
+                                nonFriHolMale = generalReq?.NonFridayHolidayRequiredMaleCount ?? (respReqs.Any(r => r.NonFridayHolidayRequiredMaleCount.HasValue) ? respReqs.Sum(r => r.NonFridayHolidayRequiredMaleCount ?? 0) : null);
+                                nonFriHolFemale = generalReq?.NonFridayHolidayRequiredFemaleCount ?? (respReqs.Any(r => r.NonFridayHolidayRequiredFemaleCount.HasValue) ? respReqs.Sum(r => r.NonFridayHolidayRequiredFemaleCount ?? 0) : null);
+                                nonFriHolTotal = generalReq?.NonFridayHolidayRequiredTottalCount ?? (respReqs.Any(r => r.NonFridayHolidayRequiredTottalCount.HasValue) ? respReqs.Sum(r => r.NonFridayHolidayRequiredTottalCount ?? 0) : null);
+
                                 onCallMale = generalReq?.OnCallMaleCount ?? respReqs.Sum(r => r.OnCallMaleCount ?? 0);
                                 onCallFemale = generalReq?.OnCallFemaleCount ?? respReqs.Sum(r => r.OnCallFemaleCount ?? 0);
                                 onCallTotal = generalReq?.OnCallTottalCount ?? respReqs.Sum(r => r.OnCallTottalCount ?? 0);
@@ -2808,6 +2832,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 holOnCallMale = generalReq?.HolidayOnCallMaleCount ?? (respReqs.Any(r => r.HolidayOnCallMaleCount.HasValue) ? respReqs.Sum(r => r.HolidayOnCallMaleCount ?? 0) : null);
                                 holOnCallFemale = generalReq?.HolidayOnCallFemaleCount ?? (respReqs.Any(r => r.HolidayOnCallFemaleCount.HasValue) ? respReqs.Sum(r => r.HolidayOnCallFemaleCount ?? 0) : null);
                                 holOnCallTotal = generalReq?.HolidayOnCallTottalCount ?? (respReqs.Any(r => r.HolidayOnCallTottalCount.HasValue) ? respReqs.Sum(r => r.HolidayOnCallTottalCount ?? 0) : null);
+
+                                nonFriHolOnCallMale = generalReq?.NonFridayHolidayOnCallMaleCount ?? (respReqs.Any(r => r.NonFridayHolidayOnCallMaleCount.HasValue) ? respReqs.Sum(r => r.NonFridayHolidayOnCallMaleCount ?? 0) : null);
+                                nonFriHolOnCallFemale = generalReq?.NonFridayHolidayOnCallFemaleCount ?? (respReqs.Any(r => r.NonFridayHolidayOnCallFemaleCount.HasValue) ? respReqs.Sum(r => r.NonFridayHolidayOnCallFemaleCount ?? 0) : null);
+                                nonFriHolOnCallTotal = generalReq?.NonFridayHolidayOnCallTottalCount ?? (respReqs.Any(r => r.NonFridayHolidayOnCallTottalCount.HasValue) ? respReqs.Sum(r => r.NonFridayHolidayOnCallTottalCount ?? 0) : null);
                             }
                             else
                             {
@@ -2817,12 +2845,18 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 holMale = generalReq?.HolidayRequiredMaleCount;
                                 holFemale = generalReq?.HolidayRequiredFemaleCount;
                                 holTotal = generalReq?.HolidayRequiredTottalCount;
+                                nonFriHolMale = generalReq?.NonFridayHolidayRequiredMaleCount;
+                                nonFriHolFemale = generalReq?.NonFridayHolidayRequiredFemaleCount;
+                                nonFriHolTotal = generalReq?.NonFridayHolidayRequiredTottalCount;
                                 onCallMale = generalReq?.OnCallMaleCount ?? 0;
                                 onCallFemale = generalReq?.OnCallFemaleCount ?? 0;
                                 onCallTotal = generalReq?.OnCallTottalCount ?? 0;
                                 holOnCallMale = generalReq?.HolidayOnCallMaleCount;
                                 holOnCallFemale = generalReq?.HolidayOnCallFemaleCount;
                                 holOnCallTotal = generalReq?.HolidayOnCallTottalCount;
+                                nonFriHolOnCallMale = generalReq?.NonFridayHolidayOnCallMaleCount;
+                                nonFriHolOnCallFemale = generalReq?.NonFridayHolidayOnCallFemaleCount;
+                                nonFriHolOnCallTotal = generalReq?.NonFridayHolidayOnCallTottalCount;
                             }
 
                             var representative = generalReq ?? respReqs.First();
@@ -2841,7 +2875,13 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                 HolidayRequiredTotalCount = holTotal,
                                 HolidayOnCallMaleCount = holOnCallMale,
                                 HolidayOnCallFemaleCount = holOnCallFemale,
-                                HolidayOnCallTotalCount = holOnCallTotal
+                                HolidayOnCallTotalCount = holOnCallTotal,
+                                NonFridayHolidayRequiredMaleCount = nonFriHolMale,
+                                NonFridayHolidayRequiredFemaleCount = nonFriHolFemale,
+                                NonFridayHolidayRequiredTotalCount = nonFriHolTotal,
+                                NonFridayHolidayOnCallMaleCount = nonFriHolOnCallMale,
+                                NonFridayHolidayOnCallFemaleCount = nonFriHolOnCallFemale,
+                                NonFridayHolidayOnCallTotalCount = nonFriHolOnCallTotal
                             };
 
                             shiftRequirement.SpecialtyRequirements.Add(specialtyReq);
@@ -2865,7 +2905,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                     RequiredTotalCount = reqSpecialty.RequiredTottalCount ?? 0,
                                     HolidayRequiredMaleCount = reqSpecialty.HolidayRequiredMaleCount,
                                     HolidayRequiredFemaleCount = reqSpecialty.HolidayRequiredFemaleCount,
-                                    HolidayRequiredTotalCount = reqSpecialty.HolidayRequiredTottalCount
+                                    HolidayRequiredTotalCount = reqSpecialty.HolidayRequiredTottalCount,
+                                    NonFridayHolidayRequiredMaleCount = reqSpecialty.NonFridayHolidayRequiredMaleCount,
+                                    NonFridayHolidayRequiredFemaleCount = reqSpecialty.NonFridayHolidayRequiredFemaleCount,
+                                    NonFridayHolidayRequiredTotalCount = reqSpecialty.NonFridayHolidayRequiredTottalCount
                                 };
 
                                 if (!string.IsNullOrWhiteSpace(reqSpecialty.DepartmentResponsibility?.Title))
@@ -2899,7 +2942,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                     RequiredTotalCount = reqResp.RequiredTotalCount ?? 0,
                                     HolidayRequiredMaleCount = reqResp.HolidayRequiredMaleCount,
                                     HolidayRequiredFemaleCount = reqResp.HolidayRequiredFemaleCount,
-                                    HolidayRequiredTotalCount = reqResp.HolidayRequiredTotalCount
+                                    HolidayRequiredTotalCount = reqResp.HolidayRequiredTotalCount,
+                                    NonFridayHolidayRequiredMaleCount = reqResp.NonFridayHolidayRequiredMaleCount,
+                                    NonFridayHolidayRequiredFemaleCount = reqResp.NonFridayHolidayRequiredFemaleCount,
+                                    NonFridayHolidayRequiredTotalCount = reqResp.NonFridayHolidayRequiredTotalCount
                                 };
 
                                 if (!string.IsNullOrWhiteSpace(reqResp.DepartmentResponsibility?.Title))
@@ -2922,7 +2968,10 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                                     RequiredTotalCount = reqResp.RequiredTotalCount ?? 0,
                                     HolidayRequiredMaleCount = reqResp.HolidayRequiredMaleCount,
                                     HolidayRequiredFemaleCount = reqResp.HolidayRequiredFemaleCount,
-                                    HolidayRequiredTotalCount = reqResp.HolidayRequiredTotalCount
+                                    HolidayRequiredTotalCount = reqResp.HolidayRequiredTotalCount,
+                                    NonFridayHolidayRequiredMaleCount = reqResp.NonFridayHolidayRequiredMaleCount,
+                                    NonFridayHolidayRequiredFemaleCount = reqResp.NonFridayHolidayRequiredFemaleCount,
+                                    NonFridayHolidayRequiredTotalCount = reqResp.NonFridayHolidayRequiredTotalCount
                                 };
 
                                 shiftRequirement.SpecialtyRequirements.Add(specialtyReq);
@@ -3841,7 +3890,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     EndTime = shift.EndTime,
                     DurationMinutes = shift.DurationMinutes,
                     ManagerRequiredCount = shift.ManagerRequiredCount,
-                    ManagerMinLevel1Count = shift.ManagerMinLevel1Count
+                    ManagerMinLevel1Count = shift.ManagerMinLevel1Count,
+                    HolidayManagerRequiredCount = shift.HolidayManagerRequiredCount,
+                    HolidayManagerMinLevel1Count = shift.HolidayManagerMinLevel1Count,
+                    NonFridayHolidayManagerRequiredCount = shift.NonFridayHolidayManagerRequiredCount,
+                    NonFridayHolidayManagerMinLevel1Count = shift.NonFridayHolidayManagerMinLevel1Count
                 };
 
                 foreach (var specialtyReq in shift.SpecialtyRequirements)
@@ -3862,6 +3915,12 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         HolidayOnCallMaleCount = specialtyReq.HolidayOnCallMaleCount,
                         HolidayOnCallFemaleCount = specialtyReq.HolidayOnCallFemaleCount,
                         HolidayOnCallTotalCount = specialtyReq.HolidayOnCallTotalCount,
+                        NonFridayHolidayRequiredMaleCount = specialtyReq.NonFridayHolidayRequiredMaleCount,
+                        NonFridayHolidayRequiredFemaleCount = specialtyReq.NonFridayHolidayRequiredFemaleCount,
+                        NonFridayHolidayRequiredTotalCount = specialtyReq.NonFridayHolidayRequiredTotalCount,
+                        NonFridayHolidayOnCallMaleCount = specialtyReq.NonFridayHolidayOnCallMaleCount,
+                        NonFridayHolidayOnCallFemaleCount = specialtyReq.NonFridayHolidayOnCallFemaleCount,
+                        NonFridayHolidayOnCallTotalCount = specialtyReq.NonFridayHolidayOnCallTotalCount,
                         DateOverrides = specialtyReq.DateOverrides.ToDictionary(
                             kvp => kvp.Key,
                             kvp => (kvp.Value.RequiredMaleCount, kvp.Value.RequiredFemaleCount, kvp.Value.RequiredTotalCount,

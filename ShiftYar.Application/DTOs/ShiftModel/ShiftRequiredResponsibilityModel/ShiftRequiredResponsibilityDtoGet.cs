@@ -15,5 +15,9 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequiredResponsibilityModel
         public int? HolidayRequiredMaleCount { get; set; }
         public int? HolidayRequiredFemaleCount { get; set; }
         public int? HolidayRequiredTotalCount { get; set; }
+
+        public int? NonFridayHolidayRequiredMaleCount { get; set; }
+        public int? NonFridayHolidayRequiredFemaleCount { get; set; }
+        public int? NonFridayHolidayRequiredTotalCount { get; set; }
     }
 }

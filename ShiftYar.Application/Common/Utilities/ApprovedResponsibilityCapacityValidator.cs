@@ -83,7 +83,10 @@ public static class ApprovedResponsibilityCapacityValidator
     /// استخراج تمام نیازمندی‌های نقش/مسئولیت یک شیفت در یک روز (با در نظر گرفتن تعطیل بودن یا نبودن روز)
     /// با ادغام هوشمند رکوردهای ShiftRequiredSpecialty (دارای DepartmentResponsibilityId) و ShiftRequiredResponsibility.
     /// </summary>
-    public static List<ResponsibilityDemand> ResolveResponsibilityDemands(Shift shift, bool isHoliday)
+    public static List<ResponsibilityDemand> ResolveResponsibilityDemands(Shift shift, bool isHoliday) =>
+        ResolveResponsibilityDemands(shift, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static List<ResponsibilityDemand> ResolveResponsibilityDemands(Shift shift, DayStaffingType dayType)
     {
         var demands = new List<ResponsibilityDemand>();
         if (shift == null) return demands;
@@ -95,15 +98,24 @@ public static class ApprovedResponsibilityCapacityValidator
             {
                 if (rs.DepartmentResponsibilityId.HasValue)
                 {
-                    var total = isHoliday
-                        ? (rs.HolidayRequiredTottalCount ?? rs.RequiredTottalCount ?? 0)
-                        : (rs.RequiredTottalCount ?? 0);
-                    var male = isHoliday
-                        ? (rs.HolidayRequiredMaleCount ?? rs.RequiredMaleCount ?? 0)
-                        : (rs.RequiredMaleCount ?? 0);
-                    var female = isHoliday
-                        ? (rs.HolidayRequiredFemaleCount ?? rs.RequiredFemaleCount ?? 0)
-                        : (rs.RequiredFemaleCount ?? 0);
+                    var total = dayType switch
+                    {
+                        DayStaffingType.NonFridayHoliday => rs.NonFridayHolidayRequiredTottalCount ?? rs.HolidayRequiredTottalCount ?? rs.RequiredTottalCount ?? 0,
+                        DayStaffingType.FridayHoliday => rs.HolidayRequiredTottalCount ?? rs.RequiredTottalCount ?? 0,
+                        _ => rs.RequiredTottalCount ?? 0
+                    };
+                    var male = dayType switch
+                    {
+                        DayStaffingType.NonFridayHoliday => rs.NonFridayHolidayRequiredMaleCount ?? rs.HolidayRequiredMaleCount ?? rs.RequiredMaleCount ?? 0,
+                        DayStaffingType.FridayHoliday => rs.HolidayRequiredMaleCount ?? rs.RequiredMaleCount ?? 0,
+                        _ => rs.RequiredMaleCount ?? 0
+                    };
+                    var female = dayType switch
+                    {
+                        DayStaffingType.NonFridayHoliday => rs.NonFridayHolidayRequiredFemaleCount ?? rs.HolidayRequiredFemaleCount ?? rs.RequiredFemaleCount ?? 0,
+                        DayStaffingType.FridayHoliday => rs.HolidayRequiredFemaleCount ?? rs.RequiredFemaleCount ?? 0,
+                        _ => rs.RequiredFemaleCount ?? 0
+                    };
 
                     demands.Add(new ResponsibilityDemand
                     {
@@ -128,15 +140,24 @@ public static class ApprovedResponsibilityCapacityValidator
                 if (rr.DepartmentResponsibilityId.HasValue &&
                     !demands.Any(d => d.DepartmentResponsibilityId == rr.DepartmentResponsibilityId.Value))
                 {
-                    var total = isHoliday
-                        ? (rr.HolidayRequiredTotalCount ?? rr.RequiredTotalCount ?? 0)
-                        : (rr.RequiredTotalCount ?? 0);
-                    var male = isHoliday
-                        ? (rr.HolidayRequiredMaleCount ?? rr.RequiredMaleCount ?? 0)
-                        : (rr.RequiredMaleCount ?? 0);
-                    var female = isHoliday
-                        ? (rr.HolidayRequiredFemaleCount ?? rr.RequiredFemaleCount ?? 0)
-                        : (rr.RequiredFemaleCount ?? 0);
+                    var total = dayType switch
+                    {
+                        DayStaffingType.NonFridayHoliday => rr.NonFridayHolidayRequiredTotalCount ?? rr.HolidayRequiredTotalCount ?? rr.RequiredTotalCount ?? 0,
+                        DayStaffingType.FridayHoliday => rr.HolidayRequiredTotalCount ?? rr.RequiredTotalCount ?? 0,
+                        _ => rr.RequiredTotalCount ?? 0
+                    };
+                    var male = dayType switch
+                    {
+                        DayStaffingType.NonFridayHoliday => rr.NonFridayHolidayRequiredMaleCount ?? rr.HolidayRequiredMaleCount ?? rr.RequiredMaleCount ?? 0,
+                        DayStaffingType.FridayHoliday => rr.HolidayRequiredMaleCount ?? rr.RequiredMaleCount ?? 0,
+                        _ => rr.RequiredMaleCount ?? 0
+                    };
+                    var female = dayType switch
+                    {
+                        DayStaffingType.NonFridayHoliday => rr.NonFridayHolidayRequiredFemaleCount ?? rr.HolidayRequiredFemaleCount ?? rr.RequiredFemaleCount ?? 0,
+                        DayStaffingType.FridayHoliday => rr.HolidayRequiredFemaleCount ?? rr.RequiredFemaleCount ?? 0,
+                        _ => rr.RequiredFemaleCount ?? 0
+                    };
 
                     demands.Add(new ResponsibilityDemand
                     {
@@ -159,10 +180,13 @@ public static class ApprovedResponsibilityCapacityValidator
     /// <summary>
     /// محاسبه ظرفیت کل یک شیفت در یک روز مشخص (مجموع نیاز تمام نقش‌ها + تخصص‌های عمومی شیفت)
     /// </summary>
-    public static int ResolveShiftCapacity(Shift shift, bool isHoliday)
+    public static int ResolveShiftCapacity(Shift shift, bool isHoliday) =>
+        ResolveShiftCapacity(shift, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int ResolveShiftCapacity(Shift shift, DayStaffingType dayType)
     {
         if (shift == null) return 0;
-        var demands = ResolveResponsibilityDemands(shift, isHoliday);
+        var demands = ResolveResponsibilityDemands(shift, dayType);
         var respCapacity = demands.Sum(d => d.RequiredTotalCount);
 
         // اضافه کردن نیازهای عمومی بدون شناسه نقش در صورت وجود
@@ -172,9 +196,7 @@ public static class ApprovedResponsibilityCapacityValidator
         {
             foreach (var gr in generalReqs)
             {
-                respCapacity += isHoliday
-                    ? (gr.HolidayRequiredTottalCount ?? gr.RequiredTottalCount ?? 0)
-                    : (gr.RequiredTottalCount ?? 0);
+                respCapacity += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(gr, dayType);
             }
         }
 
@@ -184,12 +206,15 @@ public static class ApprovedResponsibilityCapacityValidator
     /// <summary>
     /// محاسبه بیشترین ظرفیت تعریف‌شده برای یک نوبت شیفت (Morning/Evening/Night) در بین شیفت‌های دپارتمان
     /// </summary>
-    public static int ResolveShiftCapacity(IEnumerable<Shift> shifts, ShiftLabel shiftLabel, bool isHoliday)
+    public static int ResolveShiftCapacity(IEnumerable<Shift> shifts, ShiftLabel shiftLabel, bool isHoliday) =>
+        ResolveShiftCapacity(shifts, shiftLabel, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int ResolveShiftCapacity(IEnumerable<Shift> shifts, ShiftLabel shiftLabel, DayStaffingType dayType)
     {
         int? capacity = null;
         foreach (var shift in shifts.Where(s => s.Label == shiftLabel))
         {
-            var c = ResolveShiftCapacity(shift, isHoliday);
+            var c = ResolveShiftCapacity(shift, dayType);
             capacity = capacity.HasValue ? Math.Max(capacity.Value, c) : c;
         }
         return capacity ?? 0;
@@ -198,12 +223,15 @@ public static class ApprovedResponsibilityCapacityValidator
     /// <summary>
     /// مجموع کل پرسنل مورد نیاز تمام شیفت‌های دپارتمان در یک روز تقویمی (مجموع شیفت‌های امروز)
     /// </summary>
-    public static int CalculateDailyShiftDemand(IEnumerable<Shift> shifts, bool isHoliday)
+    public static int CalculateDailyShiftDemand(IEnumerable<Shift> shifts, bool isHoliday) =>
+        CalculateDailyShiftDemand(shifts, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int CalculateDailyShiftDemand(IEnumerable<Shift> shifts, DayStaffingType dayType)
     {
         var total = 0;
         foreach (var shift in shifts)
         {
-            total += ResolveShiftCapacity(shift, isHoliday);
+            total += ResolveShiftCapacity(shift, dayType);
         }
         return total;
     }
@@ -211,7 +239,10 @@ public static class ApprovedResponsibilityCapacityValidator
     /// <summary>
     /// مجموع پرسنل مورد نیاز شیفت شب در یک روز تقویمی (استراحت اجباری شیفت شب روز قبل)
     /// </summary>
-    public static int CalculateNightShiftDemand(IEnumerable<Shift> shifts, bool isHoliday)
+    public static int CalculateNightShiftDemand(IEnumerable<Shift> shifts, bool isHoliday) =>
+        CalculateNightShiftDemand(shifts, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static int CalculateNightShiftDemand(IEnumerable<Shift> shifts, DayStaffingType dayType)
     {
         var total = 0;
         foreach (var shift in shifts)
@@ -219,7 +250,7 @@ public static class ApprovedResponsibilityCapacityValidator
             var label = shift.Label ?? ShiftLabelResolver.InferLabelFromStartTime(shift);
             if (label == ShiftLabel.Night)
             {
-                total += ResolveShiftCapacity(shift, isHoliday);
+                total += ResolveShiftCapacity(shift, dayType);
             }
         }
         return total;
@@ -259,12 +290,17 @@ public static class ApprovedResponsibilityCapacityValidator
     /// </summary>
     public static (int morningDemand, int eveningDemand, int nightDemand, int otherDemand) CalculateShiftDemandsByLabelForDepartment(
         IEnumerable<Shift> shifts,
-        bool isHoliday)
+        bool isHoliday) =>
+        CalculateShiftDemandsByLabelForDepartment(shifts, isHoliday ? DayStaffingType.FridayHoliday : DayStaffingType.Regular);
+
+    public static (int morningDemand, int eveningDemand, int nightDemand, int otherDemand) CalculateShiftDemandsByLabelForDepartment(
+        IEnumerable<Shift> shifts,
+        DayStaffingType dayType)
     {
         int morning = 0, evening = 0, night = 0, other = 0;
         foreach (var shift in shifts)
         {
-            var shiftCapacity = ResolveShiftCapacity(shift, isHoliday);
+            var shiftCapacity = ResolveShiftCapacity(shift, dayType);
             var label = shift.Label ?? ShiftLabelResolver.InferLabelFromStartTime(shift);
             switch (label)
             {
@@ -358,7 +394,8 @@ public static class ApprovedResponsibilityCapacityValidator
             return null;
         }
 
-        var shiftCapacity = ResolveShiftCapacity(shifts, shiftLabel, isHoliday);
+        var dayType = ResolveDayStaffingType(requestDate, isHoliday);
+        var shiftCapacity = ResolveShiftCapacity(shifts, shiftLabel, dayType);
         if (shiftCapacity <= 0)
         {
             return null;
@@ -381,8 +418,8 @@ public static class ApprovedResponsibilityCapacityValidator
         }
 
         // ۲. استخراج نیازمندی‌های نقش شیفت
-        var primaryShift = matchingShifts.OrderByDescending(s => ResolveShiftCapacity(s, isHoliday)).First();
-        var shiftDemands = ResolveResponsibilityDemands(primaryShift, isHoliday);
+        var primaryShift = matchingShifts.OrderByDescending(s => ResolveShiftCapacity(s, dayType)).First();
+        var shiftDemands = ResolveResponsibilityDemands(primaryShift, dayType);
 
         if (shiftDemands.Count == 0)
         {
@@ -570,11 +607,14 @@ public static class ApprovedResponsibilityCapacityValidator
         var shiftsList = shifts.ToList();
         var usersList = departmentUsers.ToList();
 
-        var todayShiftDemand = CalculateDailyShiftDemand(shiftsList, isHolidayToday);
-        var yesterdayNightDemand = CalculateNightShiftDemand(shiftsList, isHolidayYesterday);
+        var todayType = ResolveDayStaffingType(requestDate, isHolidayToday);
+        var yesterdayType = ResolveDayStaffingType(requestDate.AddDays(-1), isHolidayYesterday);
+
+        var todayShiftDemand = CalculateDailyShiftDemand(shiftsList, todayType);
+        var yesterdayNightDemand = CalculateNightShiftDemand(shiftsList, yesterdayType);
         var totalActivePersonnel = usersList.Count;
 
-        var (deptM, deptE, deptN, _) = CalculateShiftDemandsByLabelForDepartment(shiftsList, isHolidayToday);
+        var (deptM, deptE, deptN, _) = CalculateShiftDemandsByLabelForDepartment(shiftsList, todayType);
         var deptMaxLongShifts = ApprovedLeaveCapacityValidator.CalculateMaxLongShifts(
             deptM, deptE, deptN, usersList, maxShiftsPerDay,
             approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
