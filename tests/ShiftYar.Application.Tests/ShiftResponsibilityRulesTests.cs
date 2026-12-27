@@ -1043,5 +1043,101 @@ public class ShiftResponsibilityRulesTests
         Assert.Contains("هشدار (نقش اختیاری)", optionalWarnings[0]);
         Assert.True(penalty > 0); // جریمه نرم برای ترغیب الگوریتم در صورت امکان همچنان برقرار است
     }
+
+    [Fact]
+    public void ResponsibilityBased_UserWithMismatchedSpecialtyId_IsAlignedToSingleShiftSpecialty()
+    {
+        var start = new DateTime(2026, 12, 22);
+        var end = new DateTime(2026, 12, 24);
+
+        var constraints = new ShiftConstraints
+        {
+            DepartmentId = 3,
+            StartDate = start,
+            EndDate = end,
+            StaffingMode = DepartmentStaffingMode.ResponsibilityBased,
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            HardRules = new HardRuleSet
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMinRestDays = false,
+                EnforceMaxConsecutiveShifts = false,
+                EnforceWeeklyMaxShifts = false,
+                EnforceSpecialtyCapacity = true
+            },
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 8,
+                    ShiftLabel = ShiftLabel.Evening,
+                    DepartmentId = 3,
+                    DurationHours = 6,
+                    SpecialtyRequirements = new List<SpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 3, SpecialtyName = "اتاق عمل", RequiredTotalCount = 2 }
+                    },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new() { DepartmentResponsibilityId = 36, ResponsibilityTitle = "سیرکولر", IsDefault = true, RequiredTotalCount = 2 }
+                    }
+                }
+            },
+            UserConstraints = new List<UserConstraint>
+            {
+                new()
+                {
+                    UserId = 48,
+                    UserName = "فیکس عصر با تخصص ناهماهنگ",
+                    IsActive = true,
+                    SpecialtyId = 1, // تخصص ناهماهنگ با شیفت دپارتمان
+                    ShiftType = ShiftTypes.FixedShift,
+                    ShiftSubType = ShiftSubTypes.FixedEvening,
+                    AllowedShiftPermissions = UserShiftPermission.Evening,
+                    AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening },
+                    MinRestDaysBetweenShifts = 0,
+                    MaxConsecutiveShifts = 6,
+                    MaxShiftsPerWeek = 6,
+                    RequiredShiftSlots = new List<ShiftSlotConstraint>
+                    {
+                        new() { Date = start, ShiftLabel = ShiftLabel.Evening, ShiftId = 8 },
+                        new() { Date = start.AddDays(1), ShiftLabel = ShiftLabel.Evening, ShiftId = 8 },
+                        new() { Date = start.AddDays(2), ShiftLabel = ShiftLabel.Evening, ShiftId = 8 }
+                    }
+                },
+                new()
+                {
+                    UserId = 36,
+                    UserName = "کاربر ۲",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Evening,
+                    AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening },
+                    MinRestDaysBetweenShifts = 0,
+                    MaxConsecutiveShifts = 6,
+                    MaxShiftsPerWeek = 6
+                }
+            }
+        };
+
+        var scheduler = new SimulatedAnnealingScheduler(constraints, new SimulatedAnnealingParameters
+        {
+            InitialTemperature = 400,
+            FinalTemperature = 0.1,
+            CoolingRate = 0.93,
+            MaxIterations = 500,
+            MaxIterationsWithoutImprovement = 100,
+            PenaltyWeight = 1000
+        });
+        var solution = scheduler.Optimize();
+        ShiftCoverageGuard.ForceFillAllMissingCoverage(solution, constraints);
+        ShiftCoverageGuard.StripExcessCoverage(solution, constraints);
+
+        Assert.Equal(3, constraints.UserConstraints.First(u => u.UserId == 48).SpecialtyId);
+        Assert.Empty(ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints));
+    }
 }
 

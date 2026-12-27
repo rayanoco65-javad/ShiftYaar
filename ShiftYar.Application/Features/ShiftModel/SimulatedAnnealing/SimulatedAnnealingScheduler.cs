@@ -98,7 +98,9 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             if (distinctShiftSpecialties.Count == 1)
             {
                 var singleSpecId = distinctShiftSpecialties[0];
-                foreach (var uc in constraints.UserConstraints.Where(u => u.SpecialtyId <= 0))
+                var isPureResponsibility = constraints.StaffingMode == DepartmentStaffingMode.ResponsibilityBased;
+                foreach (var uc in constraints.UserConstraints.Where(u =>
+                    u.SpecialtyId <= 0 || (isPureResponsibility && u.SpecialtyId != singleSpecId)))
                 {
                     uc.SpecialtyId = singleSpecId;
                 }

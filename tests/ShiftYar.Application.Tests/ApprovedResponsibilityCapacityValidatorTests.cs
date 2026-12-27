@@ -616,5 +616,147 @@ public class ApprovedResponsibilityCapacityValidatorTests
 
         Assert.Null(error);
     }
+
+    [Fact]
+    public void ResolveShiftCapacity_WhenGeneralSpecialtyAndResponsibilityRowsCoexist_DoesNotDoubleCount()
+    {
+        var respCirc = new DepartmentResponsibility { Id = 36, Title = "سیرکولر", IsDefault = true };
+        var respScrub1 = new DepartmentResponsibility { Id = 38, Title = "اسکراب اول" };
+        var respVeinist = new DepartmentResponsibility { Id = 41, Title = "وینیست" };
+
+        // مشابه ساختار واقعی دپارتمان اتاق عمل:
+        // ردیف عمومی (DepartmentResponsibilityId = null) کل ظرفیت شیفت (6 در روز عادی، 3 در تعطیل) را نگه می‌دارد
+        // و ردیف‌های مسئولیت، تفکیک همان ظرفیت هستند.
+        var morningShift = new Shift
+        {
+            Id = 7,
+            Label = ShiftLabel.Morning,
+            RequiredSpecialties = new List<ShiftRequiredSpecialty>
+            {
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = null, RequiredTottalCount = 6, HolidayRequiredTottalCount = 3 },
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = 41, DepartmentResponsibility = respVeinist, RequiredTottalCount = 1, HolidayRequiredTottalCount = 0 },
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTottalCount = 1, HolidayRequiredTottalCount = 3 }
+            },
+            RequiredResponsibilities = new List<ShiftRequiredResponsibility>
+            {
+                new() { DepartmentResponsibilityId = 38, DepartmentResponsibility = respScrub1, RequiredTotalCount = 4, HolidayRequiredTotalCount = 0 },
+                new() { DepartmentResponsibilityId = 41, DepartmentResponsibility = respVeinist, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                new() { DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTotalCount = 1, HolidayRequiredTotalCount = 3 }
+            }
+        };
+
+        Assert.Equal(6, ApprovedResponsibilityCapacityValidator.ResolveShiftCapacity(morningShift, isHoliday: false));
+        Assert.Equal(3, ApprovedResponsibilityCapacityValidator.ResolveShiftCapacity(morningShift, isHoliday: true));
+    }
+
+    [Fact]
+    public void ValidateDailyLeaveCapacity_WhenGeneralAndResponsibilityRowsCoexist_AllowsLeaveAndOnShiftRequests()
+    {
+        var respCirc = new DepartmentResponsibility { Id = 36, Title = "سیرکولر", IsDefault = true };
+        var respScrub1 = new DepartmentResponsibility { Id = 38, Title = "اسکراب اول" };
+        var respScrub2 = new DepartmentResponsibility { Id = 39, Title = "اسکراب دوم" };
+        var respAdd = new DepartmentResponsibility { Id = 40, Title = "اد" };
+        var respVein = new DepartmentResponsibility { Id = 41, Title = "وینیست" };
+
+        var shifts = new List<Shift>
+        {
+            new()
+            {
+                Id = 7,
+                Label = ShiftLabel.Morning,
+                RequiredSpecialties = new List<ShiftRequiredSpecialty>
+                {
+                    new() { SpecialtyId = 3, DepartmentResponsibilityId = null, RequiredTottalCount = 6, HolidayRequiredTottalCount = 3 },
+                    new() { SpecialtyId = 3, DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTottalCount = 1, HolidayRequiredTottalCount = 3 }
+                },
+                RequiredResponsibilities = new List<ShiftRequiredResponsibility>
+                {
+                    new() { DepartmentResponsibilityId = 38, DepartmentResponsibility = respScrub1, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 39, DepartmentResponsibility = respScrub2, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 40, DepartmentResponsibility = respAdd, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 41, DepartmentResponsibility = respVein, RequiredTotalCount = 2, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTotalCount = 1, HolidayRequiredTotalCount = 3 }
+                }
+            },
+            new()
+            {
+                Id = 8,
+                Label = ShiftLabel.Evening,
+                RequiredSpecialties = new List<ShiftRequiredSpecialty>
+                {
+                    new() { SpecialtyId = 3, DepartmentResponsibilityId = null, RequiredTottalCount = 5, HolidayRequiredTottalCount = 0 },
+                    new() { SpecialtyId = 3, DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTottalCount = 1, HolidayRequiredTottalCount = 0 }
+                },
+                RequiredResponsibilities = new List<ShiftRequiredResponsibility>
+                {
+                    new() { DepartmentResponsibilityId = 38, DepartmentResponsibility = respScrub1, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 39, DepartmentResponsibility = respScrub2, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 40, DepartmentResponsibility = respAdd, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 41, DepartmentResponsibility = respVein, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 },
+                    new() { DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 }
+                }
+            },
+            new()
+            {
+                Id = 9,
+                Label = ShiftLabel.Night,
+                RequiredSpecialties = new List<ShiftRequiredSpecialty>
+                {
+                    new() { SpecialtyId = 3, DepartmentResponsibilityId = null, RequiredTottalCount = 1, HolidayRequiredTottalCount = 0 },
+                    new() { SpecialtyId = 3, DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTottalCount = 1, HolidayRequiredTottalCount = 0 }
+                },
+                RequiredResponsibilities = new List<ShiftRequiredResponsibility>
+                {
+                    new() { DepartmentResponsibilityId = 36, DepartmentResponsibility = respCirc, RequiredTotalCount = 1, HolidayRequiredTotalCount = 0 }
+                }
+            }
+        };
+
+        var allResps = new List<DepartmentResponsibility> { respCirc, respScrub1, respScrub2, respAdd, respVein };
+        var users = Enumerable.Range(1, 14).Select(i => new User
+        {
+            Id = i,
+            FullName = $"پرسنل {i}",
+            IsActive = true,
+            AllowedShiftPermissions = i <= 6
+                ? UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night | UserShiftPermission.MorningEveningSameDay
+                : UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night,
+            UserResponsibilities = new List<UserDepartmentResponsibility>
+            {
+                new() { DepartmentResponsibilityId = 36 },
+                new() { DepartmentResponsibilityId = 38 },
+                new() { DepartmentResponsibilityId = 39 },
+                new() { DepartmentResponsibilityId = 40 },
+                new() { DepartmentResponsibilityId = 41 }
+            }
+        }).ToList();
+
+        var date = new DateTime(2026, 12, 24);
+        var leaveReq = new ShiftRequest
+        {
+            Id = 1,
+            UserId = 7,
+            User = users[6],
+            RequestDate = date,
+            RequestAction = RequestAction.RequestToBeOffShift,
+            RequestType = RequestType.FullDay
+        };
+        var onReq = new ShiftRequest
+        {
+            Id = 2,
+            UserId = 8,
+            User = users[7],
+            RequestDate = date,
+            RequestAction = RequestAction.RequestToBeOnShift,
+            RequestType = RequestType.SpecificShift,
+            ShiftLabel = ShiftLabel.Evening
+        };
+
+        Assert.Null(ApprovedResponsibilityCapacityValidator.ValidateDailyLeaveCapacity(
+            shifts, date, false, false, users[6], allResps, new List<ShiftRequest>(), users, maxShiftsPerDay: 2, pendingRequest: leaveReq));
+
+        Assert.Null(ApprovedResponsibilityCapacityValidator.ValidateDailyLeaveCapacity(
+            shifts, date, false, false, users[7], allResps, new List<ShiftRequest>(), users, maxShiftsPerDay: 2, pendingRequest: onReq));
+    }
 }
 

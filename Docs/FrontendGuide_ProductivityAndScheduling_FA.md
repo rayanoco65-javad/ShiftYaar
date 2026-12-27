@@ -558,8 +558,12 @@
 
 | فیلد API | نوع | معنی | اعتبارسنجی |
 |----------|-----|------|------------|
-| `managerRequiredCount` | `int?` در Add؛ در Get همیشه `int` | حداقل تعداد مسئول در آن نوبت (`0`/`null` = بدون الزام) | `0…20` |
-| `managerMinLevel1Count` | `int?` در Add؛ در Get همیشه `int` | حداقل چند نفر از مسئول‌ها باید **سطح ۱** باشند | `0…20` و **≤** `managerRequiredCount` |
+| `managerRequiredCount` | `int?` در Add؛ در Get همیشه `int` | حداقل تعداد مسئول در آن نوبت — روزهای غیرتعطیل (`0`/`null` = بدون الزام) | `0…20` |
+| `managerMinLevel1Count` | `int?` در Add؛ در Get همیشه `int` | حداقل چند نفر از مسئول‌ها باید **سطح ۱** باشند — روزهای غیرتعطیل | `0…20` و **≤** `managerRequiredCount` |
+| `holidayManagerRequiredCount` | `int?` | حداقل تعداد مسئول در روزهای **تعطیل جمعه** (اختیاری؛ `null` = همان غیرتعطیل) | `0…20` |
+| `holidayManagerMinLevel1Count` | `int?` | حداقل مسئول سطح ۱ در روزهای **تعطیل جمعه** (اختیاری) | `0…20` و **≤** مقدار کل متناظر |
+| `nonFridayHolidayManagerRequiredCount` | `int?` | حداقل تعداد مسئول در روزهای **تعطیل غیرجمعه** (اختیاری؛ `null` = fallback به `holiday*` و سپس غیرتعطیل) | `0…20` |
+| `nonFridayHolidayManagerMinLevel1Count` | `int?` | حداقل مسئول سطح ۱ در روزهای **تعطیل غیرجمعه** (اختیاری) | `0…20` و **≤** مقدار کل متناظر |
 
 **API (`ShiftController`):**
 
@@ -1314,17 +1318,25 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
 - `departmentResponsibilityId` (اختیاری / `null` برای تخصص‌های عمومی): شناسه نقش دپارتمان (مثلاً اسکراب اول، سیرکولر و...)
 - `departmentResponsibilityTitle` (فقط در Get): عنوان نقش جهت نمایش در UI
 - `specialtyId` (اکنون اختیاری / `nullable`): در حالت‌های مسئولیت‌محور می‌تواند `null` باشد و بک‌اند به صورت خودکار تخصص متناظر با نقش یا پرسنل بخش را نسبت می‌دهد.
-- فیلدهای روزهای تعطیل:
+- فیلدهای روزهای تعطیل جمعه (و پیش‌فرض روزهای تعطیل):
   - `holidayRequiredMaleCount`
   - `holidayRequiredFemaleCount`
   - `holidayRequiredTottalCount`
   - `holidayOnCallMaleCount`
   - `holidayOnCallFemaleCount`
   - `holidayOnCallTottalCount`
+- فیلدهای روزهای تعطیل غیرجمعه (اختیاری؛ در صورت خالی بودن به `Holiday*` و سپس غیرتعطیل fallback می‌شود):
+  - `nonFridayHolidayRequiredMaleCount`
+  - `nonFridayHolidayRequiredFemaleCount`
+  - `nonFridayHolidayRequiredTottalCount`
+  - `nonFridayHolidayOnCallMaleCount`
+  - `nonFridayHolidayOnCallFemaleCount`
+  - `nonFridayHolidayOnCallTottalCount`
 
 ### رفتار بک‌اند
 - فیلدهای بدون پیشوند `Holiday` مربوط به روزهای غیرتعطیل هستند.
-- اگر فیلدهای `Holiday*` خالی باشند، بک‌اند به صورت خودکار همان مقادیر روز غیرتعطیل را برای روز تعطیل استفاده می‌کند.
+- فیلدهای `Holiday*` مربوط به روزهای **تعطیل جمعه** (و همچنین پیش‌فرض تعطیلات) هستند؛ اگر خالی باشند همان مقادیر روز غیرتعطیل اعمال می‌شود.
+- فیلدهای `NonFridayHoliday*` مربوط به روزهای **تعطیل غیرجمعه** (تعطیلات رسمی وسط هفته، مثلاً برای دپارتمان‌هایی مثل اتاق عمل قلب باز) هستند؛ اگر خالی باشند به `Holiday*` و در نهایت به روز غیرتعطیل fallback می‌شوند.
 - **تجمیع ظرفیت:** اگر در یک شیفت چند نقش مختلف تعریف شده باشند (حتی با یک تخصص یکسان یا بدون تخصص)، بک‌اند مجموع ظرفیت نقش‌ها را به عنوان ظرفیت کل شیفت تجمیع می‌کند.
 
 ---
@@ -1363,7 +1375,10 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
   "requiredTotalCount": 2,
   "holidayRequiredMaleCount": 0,
   "holidayRequiredFemaleCount": 1,
-  "holidayRequiredTotalCount": 1
+  "holidayRequiredTotalCount": 1,
+  "nonFridayHolidayRequiredMaleCount": 1,
+  "nonFridayHolidayRequiredFemaleCount": 0,
+  "nonFridayHolidayRequiredTotalCount": 2
 }
 ```
 
@@ -1396,12 +1411,14 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
 3. **ترکیبی (کف جنسیتی به همراه سهمیه شناور):**
    - مثلاً حداقل ۱ مرد حضور داشته باشد اما کل نیاز ۳ نفر باشد (۲ نفر دیگر می‌توانند زن یا مرد باشند):
      `requiredMaleCount = 1`, `requiredFemaleCount = 0`, `requiredTotalCount = 3`
-4. **تغییر نیازمندی در روزهای تعطیل (`Holiday*`):**
-   - فیلدهای `holidayRequiredMaleCount`، `holidayRequiredFemaleCount` و `holidayRequiredTotalCount` برای شرایط شیفت در روزهای تعطیل یا جمعه‌ها تعریف شده‌اند (اختیاری).
+4. **تغییر نیازمندی در روزهای تعطیل (`Holiday*` و `NonFridayHoliday*`):**
+   - فیلدهای `holidayRequiredMaleCount`، `holidayRequiredFemaleCount` و `holidayRequiredTotalCount` برای روزهای **تعطیل جمعه** (و پیش‌فرض تعطیل) تعریف شده‌اند (اختیاری).
+   - فیلدهای `nonFridayHolidayRequiredMaleCount`، `nonFridayHolidayRequiredFemaleCount` و `nonFridayHolidayRequiredTotalCount` برای روزهای **تعطیل غیرجمعه** (تعطیلات رسمی وسط هفته) تعریف شده‌اند (اختیاری؛ در صورت خالی بودن به `Holiday*` و سپس عادی fallback می‌شوند).
 
 ### اعتبارسنجی‌های سمت فرانت (Client-Side Validations):
 1. `requiredTotalCount >= (requiredMaleCount + requiredFemaleCount)`: سهمیه کل نمی‌تواند کمتر از جمع سهمیه مشخص‌شده مرد و زن باشد.
-2. `holidayRequiredTotalCount >= (holidayRequiredMaleCount + holidayRequiredFemaleCount)` (در صورت پر بودن فیلدهای تعطیل).
+2. `holidayRequiredTotalCount >= (holidayRequiredMaleCount + holidayRequiredFemaleCount)` (در صورت پر بودن فیلدهای تعطیل جمعه).
+3. `nonFridayHolidayRequiredTotalCount >= (nonFridayHolidayRequiredMaleCount + nonFridayHolidayRequiredFemaleCount)` (در صورت پر بودن فیلدهای تعطیل غیرجمعه).
 3. **نمایش ظرفیت کل شیفت در UI:** در بخش‌های مسئولیت‌محور، ظرفیت کل یک شیفت برابر با **مجموع `requiredTotalCount` تمام نقش‌های آن شیفت** است و نیازی به تعریف یا بررسی سقف مجزای تخصص نیست.
 
 ---

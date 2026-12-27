@@ -189,18 +189,20 @@ public static class ApprovedResponsibilityCapacityValidator
         var demands = ResolveResponsibilityDemands(shift, dayType);
         var respCapacity = demands.Sum(d => d.RequiredTotalCount);
 
-        // اضافه کردن نیازهای عمومی بدون شناسه نقش در صورت وجود
+        // نیازهای عمومی بدون شناسه نقش، سقف کل شیفت را بیان می‌کنند و نقش‌ها زیرمجموعه آن هستند؛
+        // بنابراین برای جلوگیری از دوبارشماری (مشابه ShiftSchedulingService)، بیشینهٔ این دو گرفته می‌شود.
+        var generalCapacity = 0;
         var generalReqs = shift.RequiredSpecialties?
             .Where(rs => !rs.DepartmentResponsibilityId.HasValue);
         if (generalReqs != null)
         {
             foreach (var gr in generalReqs)
             {
-                respCapacity += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(gr, dayType);
+                generalCapacity += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(gr, dayType);
             }
         }
 
-        return respCapacity;
+        return Math.Max(respCapacity, generalCapacity);
     }
 
     /// <summary>
@@ -685,16 +687,6 @@ public static class ApprovedResponsibilityCapacityValidator
             deptM, deptE, deptN, availableUsers, maxShiftsPerDay,
             approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
             requestDate, userWeeklyAlternatingLookup);
-
-        var dailyShiftCoverageError = ApprovedLeaveCapacityValidator.ValidateDailyShiftCoverage(
-            deptM, deptE, deptN, yesterdayNightDemand,
-            usersList, requestDate, maxShiftsPerDay,
-            approvedLeaveRequestsOnDate, approvedNightRequestsYesterday, pendingRequest,
-            userWeeklyAlternatingLookup);
-        if (dailyShiftCoverageError != null)
-        {
-            return dailyShiftCoverageError;
-        }
 
         var deptCoverageError = ApprovedLeaveCapacityValidator.ValidateAvailablePersonnelCoverage(
             availableUsers.Count,

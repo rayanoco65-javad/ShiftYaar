@@ -1462,9 +1462,12 @@ Content-Type: application/json
 | `requiredMaleCount` | `int?` | خیر | تعداد آقایان مورد نیاز (روز عادی) |
 | `requiredFemaleCount` | `int?` | خیر | تعداد خانم‌های مورد نیاز (روز عادی) |
 | `requiredTotalCount` | `int` | بله | سهمیه کل مورد نیاز برای این نقش (روز عادی) |
-| `holidayRequiredMaleCount` | `int?` | خیر | تعداد آقایان مورد نیاز (روز تعطیل) |
-| `holidayRequiredFemaleCount` | `int?` | خیر | تعداد خانم‌های مورد نیاز (روز تعطیل) |
-| `holidayRequiredTotalCount` | `int?` | خیر | سهمیه کل مورد نیاز (روز تعطیل) |
+| `holidayRequiredMaleCount` | `int?` | خیر | تعداد آقایان مورد نیاز (روز تعطیل جمعه / پیش‌فرض تعطیل) |
+| `holidayRequiredFemaleCount` | `int?` | خیر | تعداد خانم‌های مورد نیاز (روز تعطیل جمعه / پیش‌فرض تعطیل) |
+| `holidayRequiredTotalCount` | `int?` | خیر | سهمیه کل مورد نیاز (روز تعطیل جمعه / پیش‌فرض تعطیل) |
+| `nonFridayHolidayRequiredMaleCount` | `int?` | خیر | تعداد آقایان مورد نیاز (روز تعطیل غیرجمعه؛ اختیاری، در صورت `null` بودن به `holiday*` و سپس عادی fallback می‌شود) |
+| `nonFridayHolidayRequiredFemaleCount` | `int?` | خیر | تعداد خانم‌های مورد نیاز (روز تعطیل غیرجمعه) |
+| `nonFridayHolidayRequiredTotalCount` | `int?` | خیر | سهمیه کل مورد نیاز (روز تعطیل غیرجمعه) |
 
 #### 22.4. Update
 - **نوع اکشن:** PUT

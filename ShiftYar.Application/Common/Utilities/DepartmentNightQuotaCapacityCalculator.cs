@@ -76,10 +76,7 @@ public static class DepartmentNightQuotaCapacityCalculator
         var sum = 0;
         foreach (var shift in nightShifts)
         {
-            foreach (var requirement in shift.RequiredSpecialties ?? Enumerable.Empty<ShiftRequiredSpecialty>())
-            {
-                sum += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(requirement, dayType);
-            }
+            sum += ApprovedResponsibilityCapacityValidator.ResolveShiftCapacity(shift, dayType);
         }
 
         return sum;

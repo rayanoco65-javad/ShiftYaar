@@ -70,10 +70,7 @@ public static class DepartmentDayShiftQuotaCapacityCalculator
         var sum = 0;
         foreach (var shift in labelShifts)
         {
-            foreach (var requirement in shift.RequiredSpecialties ?? Enumerable.Empty<ShiftRequiredSpecialty>())
-            {
-                sum += ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(requirement, dayType);
-            }
+            sum += ApprovedResponsibilityCapacityValidator.ResolveShiftCapacity(shift, dayType);
         }
 
         return sum;

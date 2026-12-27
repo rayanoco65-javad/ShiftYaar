@@ -3023,7 +3023,8 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     }
                 }
 
-                // تطبیق تخصص کاربران فاقد تخصص در صورتی که شیفت‌های بخش دارای یک تخصص مشخص هستند
+                // تطبیق تخصص کاربران فاقد تخصص (و در حالت تمام‌مسئولیت‌محور، کاربران دارای تخصص ناهماهنگ)
+                // در صورتی که شیفت‌های بخش دارای یک تخصص مشخص هستند
                 var distinctShiftSpecialties = constraints.ShiftRequirements
                     .SelectMany(s => s.SpecialtyRequirements)
                     .Where(sr => sr.SpecialtyId > 0)
@@ -3033,10 +3034,19 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                 if (distinctShiftSpecialties.Count == 1)
                 {
                     var fallback = distinctShiftSpecialties.First().First();
-                    foreach (var uc in constraints.UserConstraints.Where(u => u.SpecialtyId <= 0))
+                    var isPureResponsibility = constraints.StaffingMode == DepartmentStaffingMode.ResponsibilityBased;
+                    foreach (var uc in constraints.UserConstraints.Where(u =>
+                        u.SpecialtyId <= 0 || (isPureResponsibility && u.SpecialtyId != fallback.SpecialtyId)))
                     {
+                        if (uc.SpecialtyId > 0 && uc.SpecialtyId != fallback.SpecialtyId)
+                        {
+                            _logger.LogWarning(
+                                "LoadConstraints: UserId={UserId} ({UserName}) in ResponsibilityBased DepartmentId={DepartmentId} has SpecialtyId={UserSpecId} while shift requires SpecialtyId={ShiftSpecId}; aligning in-memory for scheduling.",
+                                uc.UserId, uc.UserName, request.DepartmentId, uc.SpecialtyId, fallback.SpecialtyId);
+                        }
+
                         uc.SpecialtyId = fallback.SpecialtyId;
-                        if (string.IsNullOrEmpty(uc.SpecialtyName))
+                        if (string.IsNullOrEmpty(uc.SpecialtyName) || isPureResponsibility)
                         {
                             uc.SpecialtyName = fallback.SpecialtyName;
                         }

@@ -160,4 +160,46 @@ public class DepartmentNightQuotaCapacityCalculatorTests
 
         Assert.Equal(slotsWithEve - headcountRegular, slotsWithoutEve);
     }
+
+    [Fact]
+    public void Calculate_WhenGeneralAndResponsibilityRowsCoexist_DoesNotDoubleCount()
+    {
+        var (start, _, days) = PersianMonthNightCalendar.GetMonthBounds(1405, 10);
+        var monthDates = Enumerable.Range(0, days).Select(i => start.AddDays(i)).ToList();
+
+        var nightShift = new Shift
+        {
+            Id = 9,
+            DepartmentId = 3,
+            Label = ShiftLabel.Night,
+            RequiredSpecialties = new List<ShiftRequiredSpecialty>
+            {
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = null, RequiredTottalCount = 1 },
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = 36, RequiredTottalCount = 1 }
+            }
+        };
+
+        var morningShift = new Shift
+        {
+            Id = 7,
+            DepartmentId = 3,
+            Label = ShiftLabel.Morning,
+            RequiredSpecialties = new List<ShiftRequiredSpecialty>
+            {
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = null, RequiredTottalCount = 6 },
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = 36, RequiredTottalCount = 1 },
+                new() { SpecialtyId = 3, DepartmentResponsibilityId = 41, RequiredTottalCount = 1 }
+            }
+        };
+
+        var (nightSlots, _, nightHeadcount, _) =
+            DepartmentNightQuotaCapacityCalculator.Calculate(new[] { nightShift }, monthDates, new HashSet<DateTime>());
+        var (morningSlots, _, morningHeadcount, _) =
+            DepartmentDayShiftQuotaCapacityCalculator.Calculate(ShiftLabel.Morning, new[] { morningShift }, monthDates, new HashSet<DateTime>());
+
+        Assert.Equal(1, nightHeadcount);
+        Assert.Equal(days, nightSlots);
+        Assert.Equal(6, morningHeadcount);
+        Assert.Equal(days * 6, morningSlots);
+    }
 }
