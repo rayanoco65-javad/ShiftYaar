@@ -489,7 +489,7 @@ namespace ShiftYar.Application.Common.Utilities
 
             var usersMap = constraints.UserConstraints.GroupBy(u => u.UserId).ToDictionary(g => g.Key, g => g.First());
 
-            for (var pass = 0; pass < 3; pass++)
+            for (var pass = 0; pass < 5; pass++)
             {
                 var deficitsFound = false;
 
@@ -502,22 +502,21 @@ namespace ShiftYar.Application.Common.Utilities
                         if (shiftReq.ResponsibilityRequirements == null || shiftReq.ResponsibilityRequirements.Count == 0)
                             continue;
 
-                        var slotAssignments = solution.GetShiftAssignments(shiftReq.ShiftId, date)
-                            .Where(a => !a.IsOnCall)
-                            .ToList();
-
-                        if (slotAssignments.Count == 0) continue;
-
-                        AssignResponsibilitiesToSlot(
-                            slotAssignments,
-                            shiftReq,
-                            date,
-                            isHoliday,
-                            constraints.UserConstraints,
-                            constraints.DefaultDepartmentResponsibilityId);
-
                         foreach (var req in shiftReq.ResponsibilityRequirements)
                         {
+                            var slotAssignments = solution.GetShiftAssignments(shiftReq.ShiftId, date)
+                                .Where(a => !a.IsOnCall)
+                                .ToList();
+
+                            if (slotAssignments.Count == 0) break;
+
+                            AssignResponsibilitiesToSlot(
+                                slotAssignments,
+                                shiftReq,
+                                date,
+                                isHoliday,
+                                constraints.UserConstraints,
+                                constraints.DefaultDepartmentResponsibilityId);
                             var dayCounts = req.ForDate(date, isHoliday);
                             if (dayCounts.RequiredTotalCount <= 0) continue;
 
@@ -541,6 +540,7 @@ namespace ShiftYar.Application.Common.Utilities
                             // کاندیداهای معتبر: پرسنل فعال و واجد صلاحیت (نقش مورد نیاز یا هر نقش غیرپیش‌فرض دیگر این شیفت که حضورشان باعث آزادسازی سایر نقش‌ها شود)
                             var candidates = constraints.UserConstraints
                                 .Where(u => u.IsActive)
+                                .Where(u => !solution.HasAssignment(u.UserId, shiftReq.ShiftId, date))
                                 .Where(u => u.SpecialtyId == 0 || shiftReq.SpecialtyRequirements.Any(sr => sr.SpecialtyId == u.SpecialtyId) || constraints.StaffingMode == DepartmentStaffingMode.ResponsibilityBased)
                                 .Where(u => u.CanPerformResponsibility(req.DepartmentResponsibilityId, req.IsDefault) ||
                                             shiftReq.ResponsibilityRequirements.Any(rr => !rr.IsDefault && u.CanPerformResponsibility(rr.DepartmentResponsibilityId, false)))
@@ -605,13 +605,14 @@ namespace ShiftYar.Application.Common.Utilities
                                     if (u == null) return false;
                                     if (ApprovedRequestGuard.IsApprovedRequiredSlot(u, date, a.ShiftLabel, a.ShiftId)) return false;
                                     if (u.RequiredPresenceDates.Any(d => d.Date == date.Date)) return false;
-                                    if (solution.IsLockedSkeleton(a.UserId, a.ShiftId, date)) return false;
+                                    if (a.IsSkeleton || solution.IsLockedSkeleton(a.UserId, a.ShiftId, date)) return false;
                                     return true;
                                 })
                                 .OrderByDescending(a => a.ResponsibilityId == defaultId ? 1 : 0)
                                 .ToList();
 
                             var prevSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, slotAssignments.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                            var expectedSlotCount = slotAssignments.Count;
                             var repaired = false;
 
                             // استراتژی ۱: جایگزینی با پرسنل آزاد و واجد شرایط در این روز
@@ -619,7 +620,8 @@ namespace ShiftYar.Application.Common.Utilities
                             {
                                 foreach (var rep in replaceable)
                                 {
-                                    solution.RemoveAssignment(rep.UserId, shiftReq.ShiftId, date);
+                                    if (solution.HasAssignment(cand.UserId, shiftReq.ShiftId, date)) continue;
+                                    if (!solution.RemoveAssignment(rep.UserId, shiftReq.ShiftId, date)) continue;
                                     solution.AddAssignment(cand.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel);
 
                                     var isSafe = true;
@@ -642,30 +644,37 @@ namespace ShiftYar.Application.Common.Utilities
                                             .Where(a => !a.IsOnCall)
                                             .ToList();
 
-                                        AssignResponsibilitiesToSlot(
-                                            newSlotAssignees,
-                                            shiftReq,
-                                            date,
-                                            isHoliday,
-                                            constraints.UserConstraints,
-                                            constraints.DefaultDepartmentResponsibilityId);
-
-                                        var newSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
-                                        if (newSatisfied > prevSatisfied)
+                                        if (newSlotAssignees.Count != expectedSlotCount)
                                         {
-                                            repaired = true;
-                                            break;
+                                            isSafe = false;
                                         }
                                         else
                                         {
-                                            isSafe = false;
+                                            AssignResponsibilitiesToSlot(
+                                                newSlotAssignees,
+                                                shiftReq,
+                                                date,
+                                                isHoliday,
+                                                constraints.UserConstraints,
+                                                constraints.DefaultDepartmentResponsibilityId);
+
+                                            var newSatisfied = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                            if (newSatisfied > prevSatisfied)
+                                            {
+                                                repaired = true;
+                                                break;
+                                            }
+                                            else
+                                            {
+                                                isSafe = false;
+                                            }
                                         }
                                     }
 
                                     if (!isSafe)
                                     {
-                                        solution.RemoveAssignment(cand.UserId, shiftReq.ShiftId, date);
-                                        solution.AddAssignment(rep.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel);
+                                        solution.RemoveAssignment(cand.UserId, shiftReq.ShiftId, date, force: true);
+                                        solution.AddAssignment(rep.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel, isOnCall: rep.IsOnCall, isSkeleton: rep.IsSkeleton);
                                     }
                                 }
 
@@ -697,9 +706,12 @@ namespace ShiftYar.Application.Common.Utilities
                                             if (u == null) return false;
                                             // کاربر نباید از قبل در شیفت مقصد حضور داشته باشد
                                             if (slotAssignments.Any(sa => sa.UserId == a.UserId)) return false;
+                                            if (solution.HasAssignment(a.UserId, shiftReq.ShiftId, date)) return false;
+                                            if (u.UnavailableDates.Any(d => d.Date == date.Date)) return false;
+                                            if (u.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == shiftReq.ShiftLabel)) return false;
                                             if (ApprovedRequestGuard.IsApprovedRequiredSlot(u, date, a.ShiftLabel, a.ShiftId)) return false;
                                             if (u.RequiredPresenceDates.Any(d => d.Date == date.Date)) return false;
-                                            if (solution.IsLockedSkeleton(a.UserId, a.ShiftId, date)) return false;
+                                            if (a.IsSkeleton || solution.IsLockedSkeleton(a.UserId, a.ShiftId, date)) return false;
                                             // کاربر شیفت دیگر می‌تواند نقش مورد نیاز یا هر نقش غیرپیش‌فرض این شیفت را تأمین کند
                                             return u.CanPerformResponsibility(req.DepartmentResponsibilityId, req.IsDefault) ||
                                                    shiftReq.ResponsibilityRequirements.Any(rr => !rr.IsDefault && u.CanPerformResponsibility(rr.DepartmentResponsibilityId, false));
@@ -709,6 +721,7 @@ namespace ShiftYar.Application.Common.Utilities
                                     if (swapCandidates.Count == 0) continue;
 
                                     var prevSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, otherSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                    var expectedOtherCount = otherSlotAssignees.Count;
 
                                     foreach (var otherAssignee in swapCandidates)
                                     {
@@ -718,12 +731,19 @@ namespace ShiftYar.Application.Common.Utilities
                                         {
                                             // کاربر جایگزین‌شونده نباید از قبل در شیفت دیگر حضور داشته باشد
                                             if (otherSlotAssignees.Any(osa => osa.UserId == rep.UserId)) continue;
+                                            if (solution.HasAssignment(rep.UserId, otherShiftReq.ShiftId, date)) continue;
 
                                             var uRep = constraints.UserConstraints.First(x => x.UserId == rep.UserId);
+                                            if (uRep.UnavailableDates.Any(d => d.Date == date.Date)) continue;
+                                            if (uRep.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == otherShiftReq.ShiftLabel)) continue;
 
-                                            // تعویض آزمایشی
-                                            solution.RemoveAssignment(rep.UserId, shiftReq.ShiftId, date);
-                                            solution.RemoveAssignment(otherAssignee.UserId, otherShiftReq.ShiftId, date);
+                                            // تعویض آزمایشی با اطمینان از حذف موفق هر دو اسلات
+                                            if (!solution.RemoveAssignment(rep.UserId, shiftReq.ShiftId, date)) continue;
+                                            if (!solution.RemoveAssignment(otherAssignee.UserId, otherShiftReq.ShiftId, date))
+                                            {
+                                                solution.AddAssignment(rep.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel, isOnCall: rep.IsOnCall, isSkeleton: rep.IsSkeleton);
+                                                continue;
+                                            }
 
                                             solution.AddAssignment(uOther.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel);
                                             solution.AddAssignment(uRep.UserId, otherShiftReq.ShiftId, date, otherShiftReq.ShiftLabel);
@@ -749,43 +769,50 @@ namespace ShiftYar.Application.Common.Utilities
                                                     .Where(a => !a.IsOnCall)
                                                     .ToList();
 
-                                                AssignResponsibilitiesToSlot(
-                                                    newSlotAssignees,
-                                                    shiftReq,
-                                                    date,
-                                                    isHoliday,
-                                                    constraints.UserConstraints,
-                                                    constraints.DefaultDepartmentResponsibilityId);
-
-                                                AssignResponsibilitiesToSlot(
-                                                    newOtherAssignees,
-                                                    otherShiftReq,
-                                                    date,
-                                                    isHoliday,
-                                                    constraints.UserConstraints,
-                                                    constraints.DefaultDepartmentResponsibilityId);
-
-                                                var newSatisfiedThis = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
-                                                var newSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newOtherAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
-
-                                                if (newSatisfiedThis > prevSatisfied && newSatisfiedOther >= prevSatisfiedOther)
+                                                if (newSlotAssignees.Count != expectedSlotCount || newOtherAssignees.Count != expectedOtherCount)
                                                 {
-                                                    repaired = true;
-                                                    break;
+                                                    isSafe = false;
                                                 }
                                                 else
                                                 {
-                                                    isSafe = false;
+                                                    AssignResponsibilitiesToSlot(
+                                                        newSlotAssignees,
+                                                        shiftReq,
+                                                        date,
+                                                        isHoliday,
+                                                        constraints.UserConstraints,
+                                                        constraints.DefaultDepartmentResponsibilityId);
+
+                                                    AssignResponsibilitiesToSlot(
+                                                        newOtherAssignees,
+                                                        otherShiftReq,
+                                                        date,
+                                                        isHoliday,
+                                                        constraints.UserConstraints,
+                                                        constraints.DefaultDepartmentResponsibilityId);
+
+                                                    var newSatisfiedThis = shiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newSlotAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+                                                    var newSatisfiedOther = otherShiftReq.ResponsibilityRequirements.Sum(r => Math.Min(r.ForDate(date, isHoliday).RequiredTotalCount, newOtherAssignees.Count(x => x.ResponsibilityId == r.DepartmentResponsibilityId)));
+
+                                                    if (newSatisfiedThis > prevSatisfied && newSatisfiedOther >= prevSatisfiedOther)
+                                                    {
+                                                        repaired = true;
+                                                        break;
+                                                    }
+                                                    else
+                                                    {
+                                                        isSafe = false;
+                                                    }
                                                 }
                                             }
 
                                             if (!isSafe)
                                             {
-                                                solution.RemoveAssignment(uOther.UserId, shiftReq.ShiftId, date);
-                                                solution.RemoveAssignment(uRep.UserId, otherShiftReq.ShiftId, date);
+                                                solution.RemoveAssignment(uOther.UserId, shiftReq.ShiftId, date, force: true);
+                                                solution.RemoveAssignment(uRep.UserId, otherShiftReq.ShiftId, date, force: true);
 
-                                                solution.AddAssignment(rep.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel);
-                                                solution.AddAssignment(otherAssignee.UserId, otherShiftReq.ShiftId, date, otherShiftReq.ShiftLabel);
+                                                solution.AddAssignment(rep.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel, isOnCall: rep.IsOnCall, isSkeleton: rep.IsSkeleton);
+                                                solution.AddAssignment(otherAssignee.UserId, otherShiftReq.ShiftId, date, otherShiftReq.ShiftLabel, isOnCall: otherAssignee.IsOnCall, isSkeleton: otherAssignee.IsSkeleton);
 
                                                 AssignResponsibilitiesToSlot(
                                                     slotAssignments,

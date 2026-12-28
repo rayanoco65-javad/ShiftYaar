@@ -1139,5 +1139,173 @@ public class ShiftResponsibilityRulesTests
         Assert.Equal(3, constraints.UserConstraints.First(u => u.UserId == 48).SpecialtyId);
         Assert.Empty(ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints));
     }
+
+    [Fact]
+    public void RepairResponsibilityDeficits_MultipleMissingResponsibilities_DoesNotExceedSlotCapacity()
+    {
+        var date = new DateTime(2026, 12, 22);
+        var constraints = new ShiftConstraints
+        {
+            DepartmentId = 3,
+            StartDate = date,
+            EndDate = date,
+            StaffingMode = DepartmentStaffingMode.ResponsibilityBased,
+            DefaultDepartmentResponsibilityId = 36,
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            HardRules = new HardRuleSet
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMinRestDays = false,
+                EnforceMaxConsecutiveShifts = false,
+                EnforceWeeklyMaxShifts = false,
+                EnforceSpecialtyCapacity = true
+            },
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 8,
+                    ShiftLabel = ShiftLabel.Evening,
+                    DepartmentId = 3,
+                    DurationHours = 6,
+                    SpecialtyRequirements = new List<SpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 3, SpecialtyName = "اتاق عمل", RequiredTotalCount = 5 }
+                    },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new() { DepartmentResponsibilityId = 36, ResponsibilityTitle = "سیرکولر", Priority = 1, IsDefault = true, RequiredTotalCount = 3 },
+                        new() { DepartmentResponsibilityId = 37, ResponsibilityTitle = "اسکراب ۱", Priority = 10, IsDefault = false, RequiredTotalCount = 1 },
+                        new() { DepartmentResponsibilityId = 38, ResponsibilityTitle = "اسکراب ۲", Priority = 8, IsDefault = false, RequiredTotalCount = 1 }
+                    }
+                }
+            },
+            UserConstraints = new List<UserConstraint>
+            {
+                new() { UserId = 1, UserName = "کاربر ۱", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 36 } },
+                new() { UserId = 2, UserName = "کاربر ۲", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 36 } },
+                new() { UserId = 3, UserName = "کاربر ۳", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 36 } },
+                new() { UserId = 4, UserName = "کاربر ۴", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 36 } },
+                new() { UserId = 5, UserName = "کاربر ۵", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 36 } },
+                new() { UserId = 6, UserName = "کاربر ۶", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 37 } },
+                new() { UserId = 7, UserName = "کاربر ۷", IsActive = true, SpecialtyId = 3, ShiftType = ShiftTypes.RotatingShift, AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night, AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Evening }, MaxConsecutiveShifts = 6, MaxShiftsPerWeek = 6, ResponsibilityIds = new HashSet<int> { 38 } }
+            }
+        };
+
+        var solution = new ShiftSolution();
+        // اسکلتون نباید باعث شکست RemoveAssignment و اضافه شدن نفر ششم شود
+        solution.AddAssignment(1, 8, date, ShiftLabel.Evening, isSkeleton: true);
+        solution.AddAssignment(2, 8, date, ShiftLabel.Evening);
+        solution.AddAssignment(3, 8, date, ShiftLabel.Evening);
+        solution.AddAssignment(4, 8, date, ShiftLabel.Evening);
+        solution.AddAssignment(5, 8, date, ShiftLabel.Evening);
+
+        ShiftResponsibilityRules.RepairResponsibilityDeficits(solution, constraints);
+
+        var assignedCount = solution.GetShiftAssignments(8, date).Count(a => !a.IsOnCall);
+        Assert.Equal(5, assignedCount);
+        Assert.Empty(ShiftCoverageGuard.GetOverCapacityViolations(solution, constraints));
+        Assert.Empty(ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints));
+        Assert.Empty(ShiftResponsibilityRules.GetViolations(solution, constraints));
+    }
+
+    [Fact]
+    public void ShiftCoverageGuard_CanAcceptShift_And_OptimizeSpread_RespectUnavailableDatesAndSlots()
+    {
+        var start = new DateTime(2026, 12, 22);
+        var day5 = start.AddDays(4);
+        var day6 = start.AddDays(5);
+
+        var userFullDayOff = new UserConstraint
+        {
+            UserId = 47,
+            UserName = "کاربر عدم حضور",
+            IsActive = true,
+            SpecialtyId = 3,
+            ShiftType = ShiftTypes.RotatingShift,
+            ShiftSubType = ShiftSubTypes.ThreeShifts,
+            AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night,
+            AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Morning, ShiftLabel.Evening, ShiftLabel.Night },
+            MaxConsecutiveShifts = 6,
+            MaxShiftsPerWeek = 6,
+            UnavailableDates = new List<DateTime> { day5 },
+            UnavailableShiftSlots = new List<ShiftSlotConstraint>
+            {
+                new() { Date = day6, ShiftLabel = ShiftLabel.Evening, ShiftId = 8 }
+            }
+        };
+
+        var userSpread = new UserConstraint
+        {
+            UserId = 35,
+            UserName = "کاربر شب",
+            IsActive = true,
+            SpecialtyId = 3,
+            ShiftType = ShiftTypes.RotatingShift,
+            ShiftSubType = ShiftSubTypes.ThreeShifts,
+            AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night,
+            AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Morning, ShiftLabel.Evening, ShiftLabel.Night },
+            MaxConsecutiveShifts = 6,
+            MaxShiftsPerWeek = 6
+        };
+
+        var constraints = new ShiftConstraints
+        {
+            DepartmentId = 3,
+            StartDate = start,
+            EndDate = day6,
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            HardRules = new HardRuleSet
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMinRestDays = false,
+                EnforceMaxConsecutiveShifts = false,
+                EnforceWeeklyMaxShifts = false,
+                EnforceSpecialtyCapacity = true
+            },
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 7,
+                    ShiftLabel = ShiftLabel.Morning,
+                    DepartmentId = 3,
+                    SpecialtyRequirements = new List<SpecialtyRequirement> { new() { SpecialtyId = 3, RequiredTotalCount = 1 } }
+                },
+                new()
+                {
+                    ShiftId = 8,
+                    ShiftLabel = ShiftLabel.Evening,
+                    DepartmentId = 3,
+                    SpecialtyRequirements = new List<SpecialtyRequirement> { new() { SpecialtyId = 3, RequiredTotalCount = 1 } }
+                },
+                new()
+                {
+                    ShiftId = 9,
+                    ShiftLabel = ShiftLabel.Night,
+                    DepartmentId = 3,
+                    SpecialtyRequirements = new List<SpecialtyRequirement> { new() { SpecialtyId = 3, RequiredTotalCount = 1 } }
+                }
+            },
+            UserConstraints = new List<UserConstraint> { userSpread, userFullDayOff }
+        };
+
+        var solution = new ShiftSolution();
+        Assert.False(ShiftCoverageGuard.CanAcceptShift(solution, constraints, userFullDayOff, day5, ShiftLabel.Morning));
+        Assert.False(ShiftCoverageGuard.CanAcceptShift(solution, constraints, userFullDayOff, day5, ShiftLabel.Evening));
+        Assert.False(ShiftCoverageGuard.CanAcceptShift(solution, constraints, userFullDayOff, day6, ShiftLabel.Evening));
+        Assert.True(ShiftCoverageGuard.CanAcceptShift(solution, constraints, userFullDayOff, day6, ShiftLabel.Morning));
+
+        // شبیه‌سازی پاک‌شدن شیفت عصر در روز ۵ هنگام OptimizeSpread در حالی که کاربر ۴۷ در روز ۵ عدم‌حضور کل‌روز دارد
+        solution.AddAssignment(35, 9, start, ShiftLabel.Night);
+        solution.AddAssignment(35, 9, start.AddDays(1), ShiftLabel.Night);
+        solution.AddAssignment(35, 8, day5, ShiftLabel.Evening);
+
+        ExactNightQuotaGuard.OptimizeSpread(solution, constraints);
+
+        Assert.Empty(ApprovedRequestGuard.GetUnmetViolations(solution, constraints));
+    }
 }
 

@@ -1732,6 +1732,12 @@ public static class ShiftCoverageGuard
         ShiftLabel label,
         bool allowSoftRuleRelaxation = false)
     {
+        if (user.UnavailableDates.Any(d => d.Date == date.Date)
+            || user.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == label))
+        {
+            return false;
+        }
+
         // بررسی مجوز نوع شیفت با آگاهی از تاریخ:
         // کاربر فقط در صورتی می‌تواند این نوع شیفت را بگیرد که یا مجوز کلی داشته باشد
         // یا درخواست تأییدشده دقیقاً برای همین تاریخ و نوع شیفت داشته باشد.

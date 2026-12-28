@@ -3310,7 +3310,10 @@ public static class ExactNightQuotaGuard
                                 solution.RemoveAssignment(user.UserId, oldMorning.ShiftId, fromDate, force: true);
                                 clearedDaySlots.Add((oldMorning.ShiftId, fromDate, user.SpecialtyId));
                             }
-                            if (!solution.GetUserAssignments(user.UserId, toDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning))
+                            if (!solution.GetUserAssignments(user.UserId, toDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning)
+                                && !user.UnavailableDates.Any(d => d.Date == toDate.Date)
+                                && !user.UnavailableShiftSlots.Any(s => s.Date.Date == toDate.Date && s.ShiftLabel == ShiftLabel.Morning)
+                                && HasSpecialtyCapacity(solution, constraints, morningShift, toDate, user.SpecialtyId))
                             {
                                 solution.AddAssignment(user.UserId, morningShift.ShiftId, toDate, ShiftLabel.Morning, isOnCall: false);
                             }
@@ -3326,7 +3329,10 @@ public static class ExactNightQuotaGuard
                                 solution.RemoveAssignment(other.UserId, oldMorning.ShiftId, toDate, force: true);
                                 clearedDaySlots.Add((oldMorning.ShiftId, toDate, other.SpecialtyId));
                             }
-                            if (!solution.GetUserAssignments(other.UserId, fromDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning))
+                            if (!solution.GetUserAssignments(other.UserId, fromDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning)
+                                && !other.UnavailableDates.Any(d => d.Date == fromDate.Date)
+                                && !other.UnavailableShiftSlots.Any(s => s.Date.Date == fromDate.Date && s.ShiftLabel == ShiftLabel.Morning)
+                                && HasSpecialtyCapacity(solution, constraints, morningShift, fromDate, other.SpecialtyId))
                             {
                                 solution.AddAssignment(other.UserId, morningShift.ShiftId, fromDate, ShiftLabel.Morning, isOnCall: false);
                             }

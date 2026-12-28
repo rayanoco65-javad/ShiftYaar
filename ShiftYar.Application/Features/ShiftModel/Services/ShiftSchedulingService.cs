@@ -1197,6 +1197,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     {
                         ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
                     }
+                    if (ShiftCoverageGuard.GetUnderCapacityViolations(candidateSolution, constraints).Count > 0)
+                    {
+                        ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
+                        ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+                    }
                     if (ShiftResponsibilityRules.IsApplicable(constraints))
                     {
                         ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
@@ -1207,6 +1212,8 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         }
                     }
                     scheduler.RefreshSolutionViolations(candidateSolution);
+                    EnsureApprovedRequestsOrThrow(scheduler, candidateSolution, constraints);
+                    EnsureExactNightQuotasOrThrow(scheduler, candidateSolution);
                     EnsureExactDayShiftQuotasOrThrow(scheduler, candidateSolution);
                     EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
                     EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);
@@ -4308,6 +4315,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     {
                         ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
                     }
+                    if (ShiftCoverageGuard.GetUnderCapacityViolations(candidateSolution, constraints).Count > 0)
+                    {
+                        ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
+                        ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+                    }
                     if (ShiftResponsibilityRules.IsApplicable(constraints))
                     {
                         ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
@@ -4318,6 +4330,8 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         }
                     }
                     scheduler.RefreshSolutionViolations(candidateSolution);
+                    EnsureApprovedRequestsOrThrow(scheduler, candidateSolution, constraints);
+                    EnsureExactNightQuotasOrThrow(scheduler, candidateSolution);
                     EnsureExactDayShiftQuotasOrThrow(scheduler, candidateSolution);
                     EnsureHardDailyRulesOrThrow(candidateSolution, constraints);
                     EnsureMaxConsecutiveWorkdaysOrThrow(candidateSolution, constraints);
