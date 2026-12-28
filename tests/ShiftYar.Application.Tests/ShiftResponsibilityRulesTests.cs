@@ -1,4 +1,6 @@
 using ShiftYar.Application.Common.Utilities;
+using ShiftYar.Application.Features.ShiftModel.OrTools;
+using ShiftYar.Application.Features.ShiftModel.OrTools.Models;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
 using System;
@@ -1306,6 +1308,238 @@ public class ShiftResponsibilityRulesTests
         ExactNightQuotaGuard.OptimizeSpread(solution, constraints);
 
         Assert.Empty(ApprovedRequestGuard.GetUnmetViolations(solution, constraints));
+    }
+
+    [Fact]
+    public void OvertimeBalanceGuard_PreservesResponsibilities_AndEqualizesUndertime()
+    {
+        var start = new DateTime(2026, 12, 22);
+        var constraints = new ShiftConstraints
+        {
+            DepartmentId = 3,
+            StartDate = start,
+            EndDate = start.AddDays(3),
+            StaffingMode = DepartmentStaffingMode.ResponsibilityBased,
+            DefaultDepartmentResponsibilityId = 36,
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 1 },
+            HardRules = new HardRuleSet
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMinRestDays = false,
+                EnforceMaxConsecutiveShifts = false,
+                EnforceWeeklyMaxShifts = false,
+                EnforceSpecialtyCapacity = true,
+                EnforceProductivityHours = true
+            },
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 7,
+                    ShiftLabel = ShiftLabel.Morning,
+                    DepartmentId = 3,
+                    DurationHours = 6,
+                    SpecialtyRequirements = new List<SpecialtyRequirement> { new() { SpecialtyId = 3, RequiredTotalCount = 1 } },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new() { DepartmentResponsibilityId = 36, ResponsibilityTitle = "سیرکولر", Priority = 1, IsDefault = true, RequiredTotalCount = 1 }
+                    }
+                },
+                new()
+                {
+                    ShiftId = 8,
+                    ShiftLabel = ShiftLabel.Evening,
+                    DepartmentId = 3,
+                    DurationHours = 6,
+                    SpecialtyRequirements = new List<SpecialtyRequirement> { new() { SpecialtyId = 3, RequiredTotalCount = 1 } },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new() { DepartmentResponsibilityId = 41, ResponsibilityTitle = "وینیست", Priority = 10, IsDefault = false, RequiredTotalCount = 1 }
+                    }
+                }
+            },
+            UserConstraints = new List<UserConstraint>
+            {
+                new()
+                {
+                    UserId = 35,
+                    UserName = "وینیست",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Morning, ShiftLabel.Evening },
+                    IncludedInProductivityPlan = true,
+                    ProductivityRequiredHours = 48m, // بسیار پایین‌تر نیست؛ 48 در برابر 48 => دلتا مثبت یا صفر
+                    OvertimeConsent = false,
+                    ExperienceYears = 25,
+                    ResponsibilityIds = new HashSet<int> { 36, 41 }
+                },
+                new()
+                {
+                    UserId = 42,
+                    UserName = "فقط سیرکولر",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Morning, ShiftLabel.Evening },
+                    IncludedInProductivityPlan = true,
+                    ProductivityRequiredHours = 48m,
+                    OvertimeConsent = false,
+                    ExperienceYears = 14,
+                    ResponsibilityIds = new HashSet<int> { 36 }
+                },
+                new()
+                {
+                    UserId = 36,
+                    UserName = "وینیست ۲",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    AllowedShiftLabels = new List<ShiftLabel> { ShiftLabel.Morning, ShiftLabel.Evening },
+                    IncludedInProductivityPlan = true,
+                    ProductivityRequiredHours = 48m,
+                    OvertimeConsent = false,
+                    ExperienceYears = 20,
+                    ResponsibilityIds = new HashSet<int> { 36, 41 }
+                }
+            }
+        };
+
+        var solution = new ShiftSolution();
+        // هر ۴ روز ۱ عصر (نیازمند وینیست) و ۱ صبح (سیرکولر) داریم:
+        // کاربر 35 هر ۴ عصر (24h) و ۲ صبح (12h) => 36h (Delta = -12h)
+        // کاربر 36 دو صبح (12h) => 12h (Delta = -36h)
+        // کاربر 42 هیچ شیفتی ندارد => 0h (Delta = -48h)
+        // از آنجا که عصر نیازمند وینیست است، عصرهای کاربر 35 نباید به کاربر 42 (بدون وینیست) منتقل شود؛
+        // در عوض صبح‌ها باید جهت توازن کسر کار به کاربر 42 منتقل شوند (حتی با وجود اینکه همه زیر ۴۸ ساعت موظفی هستند).
+        solution.AddAssignment(35, 8, start, ShiftLabel.Evening);
+        solution.AddAssignment(35, 8, start.AddDays(1), ShiftLabel.Evening);
+        solution.AddAssignment(35, 8, start.AddDays(2), ShiftLabel.Evening);
+        solution.AddAssignment(35, 8, start.AddDays(3), ShiftLabel.Evening);
+
+        solution.AddAssignment(35, 7, start, ShiftLabel.Morning);
+        solution.AddAssignment(35, 7, start.AddDays(1), ShiftLabel.Morning);
+        solution.AddAssignment(36, 7, start.AddDays(2), ShiftLabel.Morning);
+        solution.AddAssignment(36, 7, start.AddDays(3), ShiftLabel.Morning);
+
+        OvertimeBalanceGuard.Enforce(solution, constraints);
+        ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(solution, constraints);
+
+        Assert.Empty(ShiftResponsibilityRules.GetViolations(solution, constraints));
+        // کاربر ۴۲ فاقد وینیست نباید هیچ شیفت عصری گرفته باشد و باید حداقل ۱ شیفت صبح برای توازن کسر کار دریافت کرده باشد
+        Assert.Equal(0, solution.GetUserAllAssignments(42).Count(a => a.ShiftLabel == ShiftLabel.Evening));
+        Assert.True(solution.GetUserAllAssignments(42).Count(a => a.ShiftLabel == ShiftLabel.Morning) >= 1);
+    }
+
+    [Fact]
+    public void OrToolsCPSatScheduler_RespectsResponsibilities_AndEqualizesUndertime()
+    {
+        var start = new DateTime(2026, 12, 22);
+        var otConstraints = new OrToolsConstraints
+        {
+            DepartmentId = 3,
+            StaffingMode = DepartmentStaffingMode.ResponsibilityBased,
+            StartDate = start,
+            EndDate = start.AddDays(3), // ۴ روز، هر روز ۱ شیفت عصر ۶ ساعته = ۲۴ ساعت کل برای ۲ نفر (مقابل ۶۰ ساعت موظفی کل)
+            HardRules = new OrToolsHardRules
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMinRestDays = false,
+                EnforceMaxConsecutiveShifts = false,
+                EnforceWeeklyMaxShifts = false,
+                EnforceSpecialtyCapacity = true,
+                EnforceProductivityHours = true
+            },
+            GlobalConstraints = new OrToolsGlobalConstraints { MaxShiftsPerDay = 1 },
+            ShiftRequirements = new List<OrToolsShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 8,
+                    ShiftIndex = 0,
+                    ShiftLabel = ShiftLabel.Evening,
+                    DepartmentId = 3,
+                    DurationMinutes = 360,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 3, SpecialtyIndex = 0, RequiredTotalCount = 1 }
+                    },
+                    ResponsibilityRequirements = new List<ResponsibilityRequirement>
+                    {
+                        new() { DepartmentResponsibilityId = 41, ResponsibilityTitle = "وینیست", Priority = 10, RequiredTotalCount = 1 }
+                    }
+                }
+            },
+            UserConstraints = new List<OrToolsUserConstraint>
+            {
+                new()
+                {
+                    UserId = 1,
+                    UserIndex = 0,
+                    UserName = "وینیست ۱",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    AllowedShiftPermissions = UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 6,
+                    MaxShiftsPerWeek = 6,
+                    ProductivityRequiredHours = 30,
+                    IncludedInProductivityPlan = true,
+                    OvertimeConsent = false,
+                    ResponsibilityIds = new HashSet<int> { 41 }
+                },
+                new()
+                {
+                    UserId = 2,
+                    UserIndex = 1,
+                    UserName = "وینیست ۲",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    AllowedShiftPermissions = UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 6,
+                    MaxShiftsPerWeek = 6,
+                    ProductivityRequiredHours = 30,
+                    IncludedInProductivityPlan = true,
+                    OvertimeConsent = false,
+                    ResponsibilityIds = new HashSet<int> { 41 }
+                },
+                new()
+                {
+                    UserId = 3,
+                    UserIndex = 2,
+                    UserName = "فاقد وینیست",
+                    IsActive = true,
+                    SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift,
+                    AllowedShiftPermissions = UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 6,
+                    MaxShiftsPerWeek = 6,
+                    ProductivityRequiredHours = 30,
+                    IncludedInProductivityPlan = true,
+                    OvertimeConsent = false,
+                    ResponsibilityIds = new HashSet<int>()
+                }
+            }
+        };
+
+        var solver = new OrToolsCPSatScheduler(otConstraints, new OrToolsParameters { MaxTimeInSeconds = 10, NumSearchWorkers = 1 });
+        var result = solver.Optimize();
+
+        Assert.True(result.Status == OrToolsSolverStatus.Optimal || result.Status == OrToolsSolverStatus.Feasible);
+        var u1Count = result.Assignments.Values.Count(a => a.UserId == 1);
+        var u2Count = result.Assignments.Values.Count(a => a.UserId == 2);
+        var u3Count = result.Assignments.Values.Count(a => a.UserId == 3);
+
+        // کاربر ۳ فاقد وینیست است پس نباید گرفته باشد، و ۴ شیفت باید بین دو وینیست ۲-۲ تقسیم شده باشد
+        Assert.Equal(0, u3Count);
+        Assert.Equal(2, u1Count);
+        Assert.Equal(2, u2Count);
     }
 }
 

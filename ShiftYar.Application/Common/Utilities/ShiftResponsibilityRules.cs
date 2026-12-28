@@ -361,6 +361,109 @@ namespace ShiftYar.Application.Common.Utilities
         }
 
         /// <summary>
+        /// بررسی می‌کند که آیا جایگزینی کاربر اهداکننده با کاربر گیرنده در یک اسلات (یا صرفاً حذف اهداکننده وقتی receiverUserId &lt;= 0 است)،
+        /// میزان پوشش مسئولیت‌های تخصصی آن اسلات را حفظ می‌کند (باعث ایجاد کسری جدید نمی‌شود).
+        /// </summary>
+        public static bool WouldPreserveResponsibilities(
+            ShiftSolution solution,
+            ShiftConstraints constraints,
+            int shiftId,
+            DateTime date,
+            int donorUserId,
+            int receiverUserId)
+        {
+            if (solution == null || constraints == null || !IsApplicable(constraints))
+            {
+                return true;
+            }
+
+            var shiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftId == shiftId);
+            if (shiftReq?.ResponsibilityRequirements == null || shiftReq.ResponsibilityRequirements.Count == 0)
+            {
+                return true;
+            }
+
+            var targetDate = date.Date;
+            var isHoliday = constraints.IsHoliday(targetDate);
+            var activeReqs = shiftReq.ResponsibilityRequirements
+                .Where(r => !r.IsOptional)
+                .ToList();
+            if (activeReqs.Count == 0)
+            {
+                return true;
+            }
+
+            var existingSlots = solution.GetShiftAssignments(shiftId, targetDate)
+                .Where(a => !a.IsOnCall)
+                .ToList();
+            if (!existingSlots.Any(a => a.UserId == donorUserId))
+            {
+                return true;
+            }
+
+            int ComputeDeficit(List<SaShiftAssignment> candidates)
+            {
+                var clones = candidates
+                    .Select(a => new SaShiftAssignment
+                    {
+                        UserId = a.UserId,
+                        ShiftId = a.ShiftId,
+                        Date = a.Date,
+                        ShiftLabel = a.ShiftLabel,
+                        IsOnCall = a.IsOnCall,
+                        IsSkeleton = a.IsSkeleton
+                    })
+                    .ToList();
+
+                AssignResponsibilitiesToSlot(
+                    clones,
+                    shiftReq,
+                    targetDate,
+                    isHoliday,
+                    constraints.UserConstraints,
+                    constraints.DefaultDepartmentResponsibilityId);
+
+                var usersMap = constraints.UserConstraints
+                    .GroupBy(u => u.UserId)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                var deficit = 0;
+                foreach (var req in activeReqs)
+                {
+                    var dayCounts = req.ForDate(targetDate, isHoliday);
+                    if (dayCounts.RequiredTotalCount <= 0) continue;
+
+                    var matched = clones.Where(a => a.ResponsibilityId == req.DepartmentResponsibilityId).ToList();
+                    var m = matched.Count(a => usersMap.TryGetValue(a.UserId, out var u) && u.Gender == UserGender.Male);
+                    var f = matched.Count(a => usersMap.TryGetValue(a.UserId, out var u) && u.Gender == UserGender.Female);
+
+                    deficit += Math.Max(0, dayCounts.RequiredTotalCount - matched.Count);
+                    if (dayCounts.RequiredMaleCount > 0) deficit += Math.Max(0, dayCounts.RequiredMaleCount - m);
+                    if (dayCounts.RequiredFemaleCount > 0) deficit += Math.Max(0, dayCounts.RequiredFemaleCount - f);
+                }
+
+                return deficit;
+            }
+
+            var beforeDeficit = ComputeDeficit(existingSlots);
+            var afterSlots = existingSlots.Where(a => a.UserId != donorUserId).ToList();
+            if (receiverUserId > 0 && !afterSlots.Any(a => a.UserId == receiverUserId))
+            {
+                afterSlots.Add(new SaShiftAssignment
+                {
+                    UserId = receiverUserId,
+                    ShiftId = shiftId,
+                    Date = targetDate,
+                    ShiftLabel = shiftReq.ShiftLabel,
+                    IsOnCall = false
+                });
+            }
+
+            var afterDeficit = ComputeDeficit(afterSlots);
+            return afterDeficit <= beforeDeficit;
+        }
+
+        /// <summary>
         /// استخراج خطاهای عدم پوشش مسئولیت‌های مورد نیاز در صورت وجود
         /// قبل از بررسی، انتساب دقیق نقش‌ها بر روی تمام اسلات‌ها انجام می‌شود تا از شمارش دقیق اطمینان حاصل گردد.
         /// </summary>

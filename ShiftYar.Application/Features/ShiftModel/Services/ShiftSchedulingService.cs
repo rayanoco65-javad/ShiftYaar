@@ -1202,6 +1202,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
                         ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
                     }
+                    OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+                    if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+                    {
+                        ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                    }
                     if (ShiftResponsibilityRules.IsApplicable(constraints))
                     {
                         ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
@@ -3782,6 +3787,7 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
             var ortoolsConstraints = new OrToolsConstraints
             {
                 DepartmentId = constraints.DepartmentId,
+                StaffingMode = constraints.StaffingMode,
                 StartDate = constraints.StartDate,
                 EndDate = constraints.EndDate,
                 GlobalConstraints = new OrToolsGlobalConstraints
@@ -3883,6 +3889,8 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     EveningRequiresMorning = user.EveningRequiresMorning,
                     NightRequiresMorning = user.NightRequiresMorning,
                     ProductivityRequiredHours = user.ProductivityRequiredHours.HasValue ? Math.Round((double)user.ProductivityRequiredHours.Value, MidpointRounding.AwayFromZero) : null,
+                    IncludedInProductivityPlan = user.IncludedInProductivityPlan,
+                    ResponsibilityIds = new HashSet<int>(user.ResponsibilityIds),
                     ExperienceYears = user.ExperienceYears,
                     OvertimeConsent = user.OvertimeConsent,
                     MaxMonthlyOvertimeHours = user.MaxMonthlyOvertimeHours,
@@ -3945,6 +3953,14 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     };
 
                     ortoolsShift.SpecialtyRequirements.Add(ortoolsSpecialtyReq);
+                }
+
+                if (shift.ResponsibilityRequirements != null)
+                {
+                    foreach (var respReq in shift.ResponsibilityRequirements)
+                    {
+                        ortoolsShift.ResponsibilityRequirements.Add(respReq);
+                    }
                 }
 
                 ortoolsConstraints.ShiftRequirements.Add(ortoolsShift);
@@ -4320,6 +4336,11 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
                         ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
                     }
+                    OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+                    if (!scheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+                    {
+                        ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
+                    }
                     if (ShiftResponsibilityRules.IsApplicable(constraints))
                     {
                         ShiftResponsibilityRules.AssignResponsibilitiesToAllSlots(candidateSolution, constraints);
@@ -4513,6 +4534,12 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
             {
                 ShiftCoverageGuard.ForceFillAllMissingCoverage(candidateSolution, constraints);
                 ShiftCoverageGuard.StripExcessCoverage(candidateSolution, constraints);
+            }
+
+            OvertimeBalanceGuard.Enforce(candidateSolution, constraints);
+            if (!validatorScheduler.AreExactDayShiftQuotasSatisfied(candidateSolution, out _))
+            {
+                ExactDayShiftQuotaGuard.EnforceAll(candidateSolution, constraints);
             }
 
             if (ShiftResponsibilityRules.IsApplicable(constraints))

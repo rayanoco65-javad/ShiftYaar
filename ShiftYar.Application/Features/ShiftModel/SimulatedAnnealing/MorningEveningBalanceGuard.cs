@@ -670,6 +670,12 @@ public static class MorningEveningBalanceGuard
         int donorUserId,
         int receiverUserId)
     {
+        if (!ShiftResponsibilityRules.WouldPreserveResponsibilities(
+                solution, constraints, shiftId, date, donorUserId, receiverUserId))
+        {
+            return false;
+        }
+
         var shiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftId == shiftId);
         if (shiftReq == null || !ShiftManagerRules.RequiresAnyManager(shiftReq))
         {

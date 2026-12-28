@@ -316,15 +316,28 @@ public static class WeeklyShiftSpreadGuard
 
     private static void ExecuteSwap(ShiftSolution solution, SaShiftAssignment a, SaShiftAssignment b)
     {
-        var oldKeyA = ShiftSolution.GetAssignmentKey(a.UserId, a.ShiftId, a.Date);
-        var oldKeyB = ShiftSolution.GetAssignmentKey(b.UserId, b.ShiftId, b.Date);
+        var oldUserA = a.UserId;
+        var oldUserB = b.UserId;
+        var respA = a.ResponsibilityId;
+        var respB = b.ResponsibilityId;
+        var isOnCallA = a.IsOnCall;
+        var isOnCallB = b.IsOnCall;
+        var isSkelA = a.IsSkeleton;
+        var isSkelB = b.IsSkeleton;
 
-        solution.Assignments.Remove(oldKeyA);
-        solution.Assignments.Remove(oldKeyB);
+        solution.RemoveAssignment(oldUserA, a.ShiftId, a.Date, force: true);
+        solution.RemoveAssignment(oldUserB, b.ShiftId, b.Date, force: true);
 
-        (a.UserId, b.UserId) = (b.UserId, a.UserId);
+        solution.AddAssignment(oldUserB, a.ShiftId, a.Date, a.ShiftLabel, isOnCall: isOnCallA, isSkeleton: isSkelA);
+        solution.AddAssignment(oldUserA, b.ShiftId, b.Date, b.ShiftLabel, isOnCall: isOnCallB, isSkeleton: isSkelB);
 
-        solution.Assignments[ShiftSolution.GetAssignmentKey(a.UserId, a.ShiftId, a.Date)] = a;
-        solution.Assignments[ShiftSolution.GetAssignmentKey(b.UserId, b.ShiftId, b.Date)] = b;
+        if (solution.TryGetAssignment(oldUserB, a.ShiftId, a.Date, out var newA))
+        {
+            newA.ResponsibilityId = respA;
+        }
+        if (solution.TryGetAssignment(oldUserA, b.ShiftId, b.Date, out var newB))
+        {
+            newB.ResponsibilityId = respB;
+        }
     }
 }

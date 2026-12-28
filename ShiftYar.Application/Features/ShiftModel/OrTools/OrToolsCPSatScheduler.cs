@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using static ShiftYar.Domain.Enums.DepartmentModel.DepartmentEnums;
 using static ShiftYar.Domain.Enums.ShiftModel.ShiftEnums;
 using static ShiftYar.Domain.Enums.UserModel.UserEnums;
 
@@ -1018,10 +1019,89 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
             // جریمه برای عدم تعادل توزیع هفتگی شیفت‌های هر کاربر در طول ماه
             AddWeeklySpreadPenalties(model, variables, objectiveTerms);
 
+            // جریمه نرم برای کسری مسئولیت‌های تخصصی (اتاق عمل و ...) در حالت مسئولیت‌محور/ترکیبی
+            AddResponsibilityPenalties(model, variables, objectiveTerms);
+
             // جریمه نرم برای اضافه کار مازاد بر ساعات موظفی بهره‌وری (بجای سقف سخت که باعث Infeasible می‌شود)
             if (_constraints.HardRules.EnforceProductivityHours)
             {
                 AddProductivityHourSoftPenalties(model, variables, objectiveTerms);
+            }
+        }
+
+        private void AddResponsibilityPenalties(CpModel model, Dictionary<string, IntVar> variables, List<LinearExpr> objectiveTerms)
+        {
+            if (_constraints.StaffingMode == DepartmentStaffingMode.LevelBased)
+            {
+                return;
+            }
+
+            for (int shiftIndex = 0; shiftIndex < _constraints.NumShifts; shiftIndex++)
+            {
+                var shift = _constraints.ShiftRequirements[shiftIndex];
+                if (shift.ResponsibilityRequirements == null || shift.ResponsibilityRequirements.Count == 0)
+                {
+                    continue;
+                }
+
+                for (int dateIndex = 0; dateIndex < _constraints.NumDays; dateIndex++)
+                {
+                    var date = _constraints.StartDate.Date.AddDays(dateIndex);
+                    var isHoliday = _constraints.IsHolidayDayIndex(dateIndex);
+
+                    foreach (var req in shift.ResponsibilityRequirements)
+                    {
+                        if (req.IsOptional) continue;
+
+                        var dayCounts = req.ForDate(date, isHoliday);
+                        if (dayCounts.RequiredTotalCount <= 0) continue;
+
+                        var totalTerms = new List<LinearExpr>();
+                        var maleTerms = new List<LinearExpr>();
+                        var femaleTerms = new List<LinearExpr>();
+
+                        for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
+                        {
+                            var user = _constraints.UserConstraints[userIndex];
+                            if (!user.IsActive) continue;
+                            if (!req.IsDefault && !user.ResponsibilityIds.Contains(req.DepartmentResponsibilityId)) continue;
+                            if (_constraints.StaffingMode != DepartmentStaffingMode.ResponsibilityBased
+                                && req.SpecialtyId.HasValue
+                                && req.SpecialtyId.Value > 0
+                                && user.SpecialtyId > 0
+                                && user.SpecialtyId != req.SpecialtyId.Value)
+                            {
+                                continue;
+                            }
+
+                            var key = OrToolsVariableKeys.GetAssignmentKey(userIndex, shiftIndex, dateIndex);
+                            if (!variables.TryGetValue(key, out var assignVar)) continue;
+
+                            var term = LinearExpr.Term(assignVar, 1);
+                            totalTerms.Add(term);
+                            if (user.Gender == UserGender.Male) maleTerms.Add(term);
+                            else if (user.Gender == UserGender.Female) femaleTerms.Add(term);
+                        }
+
+                        var shortTotal = model.NewIntVar(0, dayCounts.RequiredTotalCount, $"resp_short_tot_{shiftIndex}_{dateIndex}_{req.DepartmentResponsibilityId}");
+                        model.Add((totalTerms.Count > 0 ? LinearExpr.Sum(totalTerms) : LinearExpr.Constant(0)) + shortTotal >= dayCounts.RequiredTotalCount);
+                        objectiveTerms.Add(LinearExpr.Term(shortTotal, -50000));
+
+                        if (dayCounts.RequiredMaleCount > 0)
+                        {
+                            var shortMale = model.NewIntVar(0, dayCounts.RequiredMaleCount, $"resp_short_m_{shiftIndex}_{dateIndex}_{req.DepartmentResponsibilityId}");
+                            model.Add((maleTerms.Count > 0 ? LinearExpr.Sum(maleTerms) : LinearExpr.Constant(0)) + shortMale >= dayCounts.RequiredMaleCount);
+                            objectiveTerms.Add(LinearExpr.Term(shortMale, -40000));
+                        }
+
+                        if (dayCounts.RequiredFemaleCount > 0)
+                        {
+                            var shortFemale = model.NewIntVar(0, dayCounts.RequiredFemaleCount, $"resp_short_f_{shiftIndex}_{dateIndex}_{req.DepartmentResponsibilityId}");
+                            model.Add((femaleTerms.Count > 0 ? LinearExpr.Sum(femaleTerms) : LinearExpr.Constant(0)) + shortFemale >= dayCounts.RequiredFemaleCount);
+                            objectiveTerms.Add(LinearExpr.Term(shortFemale, -40000));
+                        }
+                    }
+                }
             }
         }
 
@@ -1057,7 +1137,11 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
 
             var maxPossible = _constraints.NumDays * 2 * 1440L;
             var maxWeightedOvertime = model.NewIntVar(0, maxPossible * 100L, "max_weighted_overtime");
+            var maxRotatingShortfall = model.NewIntVar(0, maxPossible, "max_rotating_shortfall");
+            var maxNonConsentOvertime = model.NewIntVar(0, maxPossible, "max_nonconsent_overtime");
             var hasConsentingUser = false;
+            var hasRotatingUser = false;
+            var hasNonConsentUser = false;
 
             for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
             {
@@ -1085,7 +1169,8 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                         }
 
                         var isHoliday = _constraints.IsHolidayDayIndex(dateIndex);
-                        var weightedDuration = (long)Math.Round(duration * ((isNight || isHoliday) ? nightHolidayMultiplier : 1.0));
+                        var mult = (user.IncludedInProductivityPlan && (isNight || isHoliday)) ? nightHolidayMultiplier : 1.0;
+                        var weightedDuration = (long)Math.Round(duration * mult);
                         weightedAssignments.Add(LinearExpr.Term(assignVar, weightedDuration));
                     }
                 }
@@ -1097,10 +1182,24 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
 
                 var totalWeightedExpr = LinearExpr.Sum(weightedAssignments);
 
-                // جریمه کسری از ساعات موظفی
+                // جریمه کسری از ساعات موظفی + توزیع عادلانه کسر کار بین پرسنل گردشی
                 var shortfallHours = model.NewIntVar(0, maxPossible, $"productivity_shortfall_{userIndex}");
                 model.Add(shortfallHours * 60 >= reqMinutes - totalWeightedExpr);
                 objectiveTerms.Add(LinearExpr.Term(shortfallHours, -500));
+
+                if (user.ShiftType != ShiftTypes.FixedShift)
+                {
+                    hasRotatingUser = true;
+                    model.Add(maxRotatingShortfall >= shortfallHours);
+
+                    var shortfallOver6 = model.NewIntVar(0, maxPossible, $"shortfall_over6_{userIndex}");
+                    model.Add(shortfallOver6 >= shortfallHours - 6);
+                    objectiveTerms.Add(LinearExpr.Term(shortfallOver6, -400));
+
+                    var shortfallOver12 = model.NewIntVar(0, maxPossible, $"shortfall_over12_{userIndex}");
+                    model.Add(shortfallOver12 >= shortfallHours - 12);
+                    objectiveTerms.Add(LinearExpr.Term(shortfallOver12, -800));
+                }
 
                 // جریمه اضافه کار بالای ساعات موظفی (متناسب با تنظیم سابقه/رضایت)
                 var excessHours = model.NewIntVar(0, maxPossible, $"overtime_excess_{userIndex}");
@@ -1108,7 +1207,12 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
 
                 if (!user.OvertimeConsent)
                 {
+                    hasNonConsentUser = true;
                     objectiveTerms.Add(LinearExpr.Term(excessHours, -2000));
+                    if (user.ShiftType != ShiftTypes.FixedShift)
+                    {
+                        model.Add(maxNonConsentOvertime >= excessHours);
+                    }
                 }
                 else
                 {
@@ -1132,6 +1236,14 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
             if (hasConsentingUser)
             {
                 objectiveTerms.Add(LinearExpr.Term(maxWeightedOvertime, -1));
+            }
+            if (hasRotatingUser)
+            {
+                objectiveTerms.Add(LinearExpr.Term(maxRotatingShortfall, -1500));
+            }
+            if (hasNonConsentUser)
+            {
+                objectiveTerms.Add(LinearExpr.Term(maxNonConsentOvertime, -2000));
             }
         }
 

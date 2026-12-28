@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
+using static ShiftYar.Domain.Enums.DepartmentModel.DepartmentEnums;
 using static ShiftYar.Domain.Enums.ShiftModel.ShiftEnums;
 using static ShiftYar.Domain.Enums.UserModel.UserEnums;
 
@@ -14,6 +16,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
     public class OrToolsConstraints // مدل محدودیت‌ها برای OR-Tools
     {
         public int DepartmentId { get; set; } // شناسه دپارتمان هدف
+        public DepartmentStaffingMode StaffingMode { get; set; } = DepartmentStaffingMode.LevelBased;
         public DateTime StartDate { get; set; } // تاریخ شروع بازه
         public DateTime EndDate { get; set; } // تاریخ پایان بازه
         public List<OrToolsUserConstraint> UserConstraints { get; set; } = new List<OrToolsUserConstraint>(); // محدودیت‌های کاربران
@@ -105,6 +108,8 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public bool EveningRequiresMorning { get; set; }
         public bool NightRequiresMorning { get; set; }
         public double? ProductivityRequiredHours { get; set; } // سقف ساعات موظفی بهره‌وری
+        public bool IncludedInProductivityPlan { get; set; } = true;
+        public HashSet<int> ResponsibilityIds { get; set; } = new HashSet<int>();
         public int ExperienceYears { get; set; }
         public bool OvertimeConsent { get; set; }
         public double MaxMonthlyOvertimeHours { get; set; } = 80;
@@ -154,6 +159,7 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
             return (required, minL1);
         }
         public List<OrToolsSpecialtyRequirement> SpecialtyRequirements { get; set; } = new List<OrToolsSpecialtyRequirement>(); // نیازمندی‌های تخصصی
+        public List<ResponsibilityRequirement> ResponsibilityRequirements { get; set; } = new List<ResponsibilityRequirement>();
 
         // متغیرهای OR-Tools
         public Dictionary<string, int> AssignmentVariables { get; set; } = new Dictionary<string, int>(); // متغیرهای انتساب شیفت
