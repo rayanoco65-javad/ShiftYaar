@@ -1,4 +1,4 @@
-﻿using ShiftYar.Application.Common.Filters;
+using ShiftYar.Application.Common.Filters;
 using ShiftYar.Application.Common.Utilities;
 using ShiftYar.Domain.Entities.ShiftDateModel;
 using ShiftYar.Domain.Entities.ShiftRequestModel;
@@ -69,7 +69,9 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Filters
             {
                 DateTime gregorianFromDate = DateConverter.ConvertToGregorianDate(FromPersianDate);
 
-                Expression<Func<ShiftRequest, bool>> fromDateExpr = ShiftRequest => ShiftRequest.RequestDate >= gregorianFromDate;
+                Expression<Func<ShiftRequest, bool>> fromDateExpr = ShiftRequest =>
+                    (ShiftRequest.RequestDate != null && ShiftRequest.RequestDate >= gregorianFromDate) ||
+                    (ShiftRequest.EffectiveEndDate != null && ShiftRequest.EffectiveEndDate >= gregorianFromDate);
                 expression = CombineExpressions(expression, fromDateExpr);
             }
 
@@ -77,7 +79,9 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Filters
             {
                 DateTime gregorianToDate = DateConverter.ConvertToGregorianDate(ToPersianDate);
 
-                Expression<Func<ShiftRequest, bool>> toDateExpr = ShiftRequest => ShiftRequest.RequestDate <= gregorianToDate;
+                Expression<Func<ShiftRequest, bool>> toDateExpr = ShiftRequest =>
+                    (ShiftRequest.RequestDate != null && ShiftRequest.RequestDate <= gregorianToDate) ||
+                    (ShiftRequest.EffectiveStartDate != null && ShiftRequest.EffectiveStartDate <= gregorianToDate);
                 expression = CombineExpressions(expression, toDateExpr);
             }
 

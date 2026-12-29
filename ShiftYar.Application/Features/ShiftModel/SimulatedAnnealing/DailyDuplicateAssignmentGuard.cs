@@ -154,9 +154,14 @@ public static class DailyDuplicateAssignmentGuard
             return true;
         }
 
+        var dayLabels = solution.GetUserAssignments(user.UserId, assignment.Date).Select(a => a.ShiftLabel).ToList();
+        if (UserWeeklyPatternRules.IsDateCoupledAssignment(user, dayLabels, assignment.ShiftLabel, assignment.Date, 2))
+        {
+            return true;
+        }
+
         if (user.HasCoupledShiftRules)
         {
-            var dayLabels = solution.GetUserAssignments(user.UserId, assignment.Date).Select(a => a.ShiftLabel).ToList();
             if (assignment.ShiftLabel == ShiftLabel.Morning)
             {
                 if ((user.MorningRequiresEvening || user.EveningRequiresMorning) && dayLabels.Contains(ShiftLabel.Evening))

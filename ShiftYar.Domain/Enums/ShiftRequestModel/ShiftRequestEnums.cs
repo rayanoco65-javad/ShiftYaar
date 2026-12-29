@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11,7 +11,13 @@ namespace ShiftYar.Domain.Enums.ShiftRequestModel
         /// <summary>تمام روز — فقط برای عدم‌حضور/مرخصی معتبر است؛ حضور کل‌روز مجاز نیست.</summary>
         FullDay = 0,
         /// <summary>یک شیفت مشخص (صبح یا عصر یا شب)</summary>
-        SpecificShift = 1
+        SpecificShift = 1,
+        /// <summary>الگوی شیفت خاص در روزهای مشخصی از هفته (شرطی یا اجباری)</summary>
+        WeeklyDayPattern = 2,
+        /// <summary>محدودسازی سهمیه/شیفت شب به روزهای مشخصی از هفته</summary>
+        NightAllowedWeekdays = 3,
+        /// <summary>الگوی شیفت بر اساس روزهای زوج و فرد هفته (جمعه و شیفت شب مستثنی هستند)</summary>
+        OddEvenWeekdayPattern = 4
     }
 
     public enum RequestAction
@@ -25,5 +31,61 @@ namespace ShiftYar.Domain.Enums.ShiftRequestModel
         Pending = 0,   //درحال بررسی
         Approved = 1,  //تأیید شده
         Rejected = 2  //رد شده
+    }
+
+    /// <summary>
+    /// بیت‌مسک روزهای هفته (مطابق تقویم ایران از شنبه تا جمعه)
+    /// </summary>
+    [Flags]
+    public enum WeekdayMask
+    {
+        None = 0,
+        Saturday = 1,
+        Sunday = 2,
+        Monday = 4,
+        Tuesday = 8,
+        Wednesday = 16,
+        Thursday = 32,
+        Friday = 64
+    }
+
+    /// <summary>
+    /// الگوی شیفت یا ترکیب مجاز روزانه برای قوانین هفتگی و زوج/فرد
+    /// </summary>
+    public enum ShiftRequestPattern
+    {
+        Morning = 0,         // M - صبح
+        Evening = 1,         // E - عصر
+        Night = 2,           // N - شب
+        MorningEvening = 3,  // ME - لانگ صبح و عصر
+        MorningNight = 4     // MN - لانگ صبح و شب
+    }
+
+    public static class ShiftRequestEnumHelpers
+    {
+        public static bool IsRecurringRuleType(RequestType? type) =>
+            type is RequestType.WeeklyDayPattern
+                or RequestType.NightAllowedWeekdays
+                or RequestType.OddEvenWeekdayPattern;
+
+        public static WeekdayMask ToWeekdayMask(DayOfWeek dayOfWeek) => dayOfWeek switch
+        {
+            DayOfWeek.Saturday => WeekdayMask.Saturday,
+            DayOfWeek.Sunday => WeekdayMask.Sunday,
+            DayOfWeek.Monday => WeekdayMask.Monday,
+            DayOfWeek.Tuesday => WeekdayMask.Tuesday,
+            DayOfWeek.Wednesday => WeekdayMask.Wednesday,
+            DayOfWeek.Thursday => WeekdayMask.Thursday,
+            DayOfWeek.Friday => WeekdayMask.Friday,
+            _ => WeekdayMask.None
+        };
+
+        /// <summary>روزهای زوج هفته در ایران: شنبه، دوشنبه، چهارشنبه</summary>
+        public static bool IsEvenPersianWeekday(DayOfWeek dayOfWeek) =>
+            dayOfWeek is DayOfWeek.Saturday or DayOfWeek.Monday or DayOfWeek.Wednesday;
+
+        /// <summary>روزهای فرد هفته در ایران: یکشنبه، سه‌شنبه، پنجشنبه</summary>
+        public static bool IsOddPersianWeekday(DayOfWeek dayOfWeek) =>
+            dayOfWeek is DayOfWeek.Sunday or DayOfWeek.Tuesday or DayOfWeek.Thursday;
     }
 }

@@ -77,6 +77,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools.Models
         public List<int> UnavailableDateIndices { get; set; } = new List<int>(); // اندیس روزهای عدم حضور
         public List<(int DateIndex, ShiftLabel Label)> UnavailableShiftSlots { get; set; } = new();
         public List<(int DateIndex, ShiftLabel Label)> RequiredShiftSlots { get; set; } = new();
+        public List<WeeklyDayPatternRule> WeeklyDayPatternRules { get; set; } = new();
+        public List<NightAllowedWeekdaysRule> NightAllowedWeekdaysRules { get; set; } = new();
+        public List<OddEvenWeekdayPatternRule> OddEvenWeekdayPatternRules { get; set; } = new();
         public List<ShiftLabel> PreferredShifts { get; set; } = new List<ShiftLabel>(); // شیفت‌های ترجیحی
         public List<ShiftLabel> UnwantedShifts { get; set; } = new List<ShiftLabel>(); // شیفت‌های ناخواسته
         public int MaxConsecutiveShifts { get; set; } = 3; // سقف شیفت متوالی

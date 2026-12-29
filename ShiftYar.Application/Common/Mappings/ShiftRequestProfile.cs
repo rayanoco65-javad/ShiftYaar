@@ -18,9 +18,11 @@ namespace ShiftYar.Application.Common.Mappings
                 .ForMember(dest => dest.UserFullName, opt => opt.MapFrom(src => src.User != null ? src.User.FullName : null))
                 .ForMember(dest => dest.DepartmentId, opt => opt.MapFrom(src => src.User != null ? src.User.DepartmentId : null))
                 .ForMember(dest => dest.RequestPersianDate, opt => opt.MapFrom(src => src.RequestDate.HasValue ? DateConverter.ConvertToPersianDate(src.RequestDate.Value) : null))
-                .ForMember(dest => dest.PersianYear, opt => opt.MapFrom(src => src.RequestDate.HasValue ? pc.GetYear(src.RequestDate.Value.Date) : (int?)null))
-                .ForMember(dest => dest.PersianMonth, opt => opt.MapFrom(src => src.RequestDate.HasValue ? pc.GetMonth(src.RequestDate.Value.Date) : (int?)null))
-                .ForMember(dest => dest.PersianDay, opt => opt.MapFrom(src => src.RequestDate.HasValue ? pc.GetDayOfMonth(src.RequestDate.Value.Date) : (int?)null));
+                .ForMember(dest => dest.EffectiveStartPersianDate, opt => opt.MapFrom(src => src.EffectiveStartDate.HasValue ? DateConverter.ConvertToPersianDate(src.EffectiveStartDate.Value) : null))
+                .ForMember(dest => dest.EffectiveEndPersianDate, opt => opt.MapFrom(src => src.EffectiveEndDate.HasValue ? DateConverter.ConvertToPersianDate(src.EffectiveEndDate.Value) : null))
+                .ForMember(dest => dest.PersianYear, opt => opt.MapFrom(src => (src.RequestDate ?? src.EffectiveStartDate).HasValue ? pc.GetYear((src.RequestDate ?? src.EffectiveStartDate)!.Value.Date) : (int?)null))
+                .ForMember(dest => dest.PersianMonth, opt => opt.MapFrom(src => (src.RequestDate ?? src.EffectiveStartDate).HasValue ? pc.GetMonth((src.RequestDate ?? src.EffectiveStartDate)!.Value.Date) : (int?)null))
+                .ForMember(dest => dest.PersianDay, opt => opt.MapFrom(src => (src.RequestDate ?? src.EffectiveStartDate).HasValue ? pc.GetDayOfMonth((src.RequestDate ?? src.EffectiveStartDate)!.Value.Date) : (int?)null));
 
             CreateMap<ShiftRequestDtoAdd, ShiftRequest>();
         }

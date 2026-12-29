@@ -189,9 +189,18 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             OvertimeBalanceGuard.Enforce(bestSolution, _constraints);
             AdjacentShiftRestGuard.StripForbiddenAdjacencies(bestSolution, _constraints);
             ApprovedRequestGuard.ForceApply(bestSolution, _constraints);
+            if (_constraints.UserConstraints.Any(u => u.HasAnyCoupledOrWeeklyPatternRules))
+            {
+                CoupledShiftRuleGuard.Enforce(bestSolution, _constraints);
+                ShiftCoverageGuard.StripExcessCoverage(bestSolution, _constraints);
+            }
             if (ShiftCoverageGuard.GetUnderCapacityViolations(bestSolution, _constraints).Count > 0)
             {
                 ShiftCoverageGuard.ForceFillAllMissingCoverage(bestSolution, _constraints);
+                if (_constraints.UserConstraints.Any(u => u.HasAnyCoupledOrWeeklyPatternRules))
+                {
+                    CoupledShiftRuleGuard.Enforce(bestSolution, _constraints);
+                }
                 ShiftCoverageGuard.StripExcessCoverage(bestSolution, _constraints);
             }
             if (!AreExactNightQuotasSatisfied(bestSolution, out _))
@@ -200,6 +209,10 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
                 ExactNightQuotaGuard.GlobalRebalanceNightQuotas(bestSolution, _constraints);
                 ExactNightQuotaGuard.Enforce(bestSolution, _constraints);
                 ShiftCoverageGuard.ForceFillAllMissingCoverage(bestSolution, _constraints);
+                if (_constraints.UserConstraints.Any(u => u.HasAnyCoupledOrWeeklyPatternRules))
+                {
+                    CoupledShiftRuleGuard.Enforce(bestSolution, _constraints);
+                }
                 ShiftCoverageGuard.StripExcessCoverage(bestSolution, _constraints);
             }
             if (ShiftResponsibilityRules.IsApplicable(_constraints))
@@ -271,6 +284,15 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing
             if (ShiftCoverageGuard.GetUnderCapacityViolations(bestSolution, _constraints).Count > 0)
             {
                 ShiftCoverageGuard.ForceFillAllMissingCoverage(bestSolution, _constraints);
+                if (_constraints.UserConstraints.Any(u => u.HasAnyCoupledOrWeeklyPatternRules))
+                {
+                    CoupledShiftRuleGuard.Enforce(bestSolution, _constraints);
+                }
+                ShiftCoverageGuard.StripExcessCoverage(bestSolution, _constraints);
+            }
+            else if (_constraints.UserConstraints.Any(u => u.HasAnyCoupledOrWeeklyPatternRules))
+            {
+                CoupledShiftRuleGuard.Enforce(bestSolution, _constraints);
                 ShiftCoverageGuard.StripExcessCoverage(bestSolution, _constraints);
             }
             ExactNightQuotaGuard.OptimizeSpread(bestSolution, _constraints);

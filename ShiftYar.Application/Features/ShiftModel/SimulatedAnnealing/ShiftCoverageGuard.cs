@@ -1041,8 +1041,12 @@ public static class ShiftCoverageGuard
 
     public static bool IsCoupledShiftOnDate(ShiftSolution solution, UserConstraint user, DateTime date, ShiftLabel label)
     {
-        if (!user.HasCoupledShiftRules) return false;
         var dayLabels = solution.GetUserAssignments(user.UserId, date).Select(x => x.ShiftLabel).ToList();
+        if (UserWeeklyPatternRules.IsDateCoupledAssignment(user, dayLabels, label, date, 2))
+        {
+            return true;
+        }
+        if (!user.HasCoupledShiftRules) return false;
         if (label == ShiftLabel.Morning)
         {
             if ((user.MorningRequiresEvening || user.EveningRequiresMorning) && dayLabels.Contains(ShiftLabel.Evening)) return true;

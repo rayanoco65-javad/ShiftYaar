@@ -57,7 +57,19 @@ public static class ShiftEligibilityGuard
 
             if (!IsAssignmentEligible(solution, constraints, assignment))
             {
-                if (user.IsWeeklyAlternatingActive && user.FirstWeekShiftLabel.HasValue
+                if (assignment.ShiftLabel == ShiftLabel.Night &&
+                    !UserWeeklyPatternRules.IsNightAllowedOnWeekday(user, assignment.Date))
+                {
+                    violations.Add(
+                        $"محدودیت روزهای مجاز شب نقض شد: کاربر {user.UserId} ({user.UserName}) در تاریخ {assignment.Date:yyyy-MM-dd} ({assignment.Date.DayOfWeek}) مجاز به دریافت شیفت شب نیست.");
+                }
+                else if (UserWeeklyPatternRules.GetMatchingWeeklyDayPattern(user, assignment.Date) != null ||
+                         UserWeeklyPatternRules.GetOddEvenPatternForDate(user, assignment.Date).HasValue)
+                {
+                    violations.Add(
+                        $"الگوی هفتگی/زوج-فرد نقض شد: کاربر {user.UserId} ({user.UserName}) طبق درخواست تأییدشده مجاز به دریافت {assignment.ShiftLabel} در تاریخ {assignment.Date:yyyy-MM-dd} نیست.");
+                }
+                else if (user.IsWeeklyAlternatingActive && user.FirstWeekShiftLabel.HasValue
                     && (assignment.ShiftLabel == ShiftLabel.Morning || assignment.ShiftLabel == ShiftLabel.Evening))
                 {
                     var refStart = constraints.StartDate != default ? constraints.StartDate : ShiftModel.Services.WeeklyAlternatingShiftService.GetPersianMonthStart(assignment.Date);

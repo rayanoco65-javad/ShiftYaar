@@ -1005,6 +1005,73 @@ $$\text{حداکثر مرخصی مجاز روزانه} = \max\Big(0, \text{کل 
 
 - در لیست درخواست‌ها ستون/برچسب **حضور / عدم‌حضور** (`requestAction`) را نمایش دهید تا با «تأیید شده» اشتباه گرفته نشود.
 - برای ردیف‌های `Approved` دکمه «رد / لغو تأیید» را فعال کنید (همان `UpdateShiftRequestBySupervisor` با `status: 2`).
+
+---
+
+## ۱.۷ درخواست‌های دوره‌ای و الگوی هفتگی پرسنل (`ShiftRequest` — جدید)
+
+سه مدل درخواست دوره‌ای/هفتگی جدید به همان سیستم `ShiftRequest` (همراه با چرخه `Pending` ← `Approved` / `Rejected` سوپروایزر) اضافه شده‌اند:
+
+| مقدار `requestType` | نام Enum | کاربرد |
+|---:|---|---|
+| `2` | `WeeklyDayPattern` | انتخاب یک یا چند روز هفته در بازه/ماه شمسی با الگوی مشخص (`M`, `E`, `N`, `ME`, `MN`) — به‌صورت **شرطی** («اگر شیفت گرفت فقط همین باشد») یا **اجباری** (`isMandatoryRule: true`) |
+| `3` | `NightAllowedWeekdays` | محدود کردن سهمیه و تخصیص‌های شیفت **شب** کاربر به روزهای خاصی از هفته (مثلاً فقط چهارشنبه و پنجشنبه) |
+| `4` | `OddEvenWeekdayPattern` | تعیین الگوی شیفت برای روزهای **زوج** هفته (`شنبه/دوشنبه/چهارشنبه`) و **فرد** هفته (`یکشنبه/سه‌شنبه/پنجشنبه`) — **جمعه بدون محدودیت** و **شیفت شب مستثنی** است |
+
+### قوانین و نکات پیاده‌سازی برای فرانت
+- **تعیین بازه اثر:** برای انواع `2`، `3` و `4` به‌جای `requestPersianDate`، یکی از دو حالت زیر را ارسال کنید:
+  1. `persianYear` + `persianMonth` (برای اعمال روی کل یک ماه شمسی)، **یا**
+  2. `startPersianDate` + `endPersianDate` (برای یک بازه دلخواه).
+- **انتخاب روزهای هفته (در نوع `2` و `3`):** می‌توانید آرایه `weekdays` با مقادیر `DayOfWeek` دات‌نت (`0=یکشنبه, 1=دوشنبه, 2=سه‌شنبه, 3=چهارشنبه, 4=پنجشنبه, 5=جمعه, 6=شنبه`) یا مستقیم عدد بیت‌مسک `weekdaysMask` (`Saturday=1, Sunday=2, Monday=4, Tuesday=8, Wednesday=16, Thursday=32, Friday=64`) را ارسال کنید.
+- **مقادیر الگو (`targetPattern`، `oddDayPattern`، `evenDayPattern`):**
+
+| مقدار | نام | معنی |
+|---:|---|---|
+| `0` | `Morning` | فقط صبح (`M`) |
+| `1` | `Evening` | فقط عصر (`E`) |
+| `2` | `Night` | فقط شب (`N`) |
+| `3` | `MorningEvening` | لانگ صبح و عصر (`ME`) |
+| `4` | `MorningNight` | لانگ صبح و شب (`MN`) |
+
+- **فیلدهای جدید در خروجی (`ShiftRequestDtoGet`):** `effectiveStartDate`, `effectiveEndDate`, `effectiveStartPersianDate`, `effectiveEndPersianDate`, `weekdaysMask`, `targetPattern`, `oddDayPattern`, `evenDayPattern`, `isMandatoryRule`.
+- **نمونه Payload نوع ۱ (چهارشنبه و پنجشنبه اگر شیفت گرفت فقط `ME` باشد):**
+  ```json
+  {
+    "userId": 10,
+    "requestType": 2,
+    "persianYear": 1405,
+    "persianMonth": 10,
+    "weekdays": [3, 4],
+    "targetPattern": 3,
+    "isMandatoryRule": false,
+    "reason": "درخواست شیفت ME در چهارشنبه و پنجشنبه"
+  }
+  ```
+- **نمونه Payload نوع ۲ (سهمیه شب فقط چهارشنبه و پنجشنبه):**
+  ```json
+  {
+    "userId": 10,
+    "requestType": 3,
+    "persianYear": 1405,
+    "persianMonth": 10,
+    "weekdays": [3, 4],
+    "reason": "شیفت شب فقط چهارشنبه و پنجشنبه"
+  }
+  ```
+- **نمونه Payload نوع ۳ (روزهای فرد `M`، روزهای زوج `E`):**
+  ```json
+  {
+    "userId": 10,
+    "requestType": 4,
+    "persianYear": 1405,
+    "persianMonth": 10,
+    "oddDayPattern": 0,
+    "evenDayPattern": 1,
+    "reason": "روزهای فرد صبح، روزهای زوج عصر"
+  }
+  ```
+- **مدیریت خطا و تعارض در UI:** هنگام ثبت/ویرایش یا تأیید سوپروایزر، اگر تداخل بین قوانین دوره‌ای وجود داشته باشد (مثل ثبت دو الگوی زوج/فرد، هم‌پوشانی روز در نوع `2`، تداخل با تناوب هفتگی فعال، یا کمتر بودن روزهای مجاز شب از `exactNightShiftCount`)، بک‌اند با `isSuccess: false` و `message` فارسی پاسخ می‌دهد؛ حتماً `message` را عیناً نمایش دهید.
+- **قیدهای تک‌روزه (`SpecificShift`/`FullDay`):** جلوی ثبت یا تأیید درخواست تکی کاربر روی قوانین دوره‌ای را نگیرید؛ بک‌اند اجازه ثبت/تأیید را می‌دهد و در شیفت‌بندی اولویت با درخواست تکی است.
 - برای ردیف‌های `Rejected` دکمه «حذف» را نشان دهید؛ برای `Approved` حذف را مخفی/غیرفعال کنید.
 - قبل از رد تأییدشده و قبل از حذف ردشده، یک تأیید دو مرحله‌ای (confirm) بگذارید.
 - برای درخواست **حضور** (`Pending`): خطای ظرفیت پر (`message` شامل «ظرفیت شیفت») را عیناً نشان دهید؛ در صورت امکان دکمه تأیید را وقتی ظرفیت پر است غیرفعال کنید.
@@ -1763,7 +1830,12 @@ worked ≈ required − shortfall + (مازاد داخل سقف رضایت) + ov
     - فیلد عددی `overtimeDistributionWeight` (وزن جریمه در الگوریتم، پیش‌فرض ۱.۰ یا ۲.۰)
   - **توزیع بر اساس سابقه — تفکیک صبح/عصر/شب** (`enable*DistributionBySeniority` + `*DistributionType` + وزن + `seniorityDistributionSlope`)
   - دکمه **«اعمال تنظیمات پیش‌فرض»** (`ApplyDefaultDepartmentSchedulingSettings`)
-- در فرم درخواست شیفت: برای حضور فقط `SpecificShift`؛ گزینهٔ حضور کل‌روز را نشان ندهید / غیرفعال کنید
+- در فرم درخواست شیفت: برای حضور تکی فقط `SpecificShift`؛ گزینهٔ حضور کل‌روز را نشان ندهید / غیرفعال کنید
+- **پشتیبانی از ۳ نوع جدید درخواست در فرم و لیست `ShiftRequest`:**
+  - `requestType = 2` (`WeeklyDayPattern`): انتخاب ماه/بازه + روزهای هفته (`weekdays`) + الگو (`targetPattern`: `M`/`E`/`N`/`ME`/`MN`) + سوئیچ `isMandatoryRule` («حتماً گذاشته شود» در برابر «در صورت حضور همین الگو باشد»)
+  - `requestType = 3` (`NightAllowedWeekdays`): انتخاب ماه/بازه + روزهای مجاز شب (`weekdays`)
+  - `requestType = 4` (`OddEvenWeekdayPattern`): انتخاب ماه/بازه + الگوی روزهای فرد (`oddDayPattern`) و زوج (`evenDayPattern`) با توضیح «جمعه و شب مستثنی هستند»
+  - نمایش فیلدهای دوره‌ای (`effectiveStartPersianDate` تا `effectiveEndPersianDate`، روزهای هفته و الگو) در جدول درخواست‌ها و نمایش عین پیام خطای `message` هنگام تعارض قوانین یا کمبود ظرفیت شب
 - نمایش ستون `requestAction` (حضور / عدم‌حضور) در لیست درخواست‌ها
 - دکمه «رد / لغو تأیید» برای درخواست‌های `Approved` (`UpdateShiftRequestBySupervisor` با `status: 2`)
 - **اعتبارسنجی ظرفیت هنگام تأیید حضور:** نمایش عین `message` API؛ غیرفعال کردن اختیاری دکمه تأیید وقتی X از Y جایگاه پر است

@@ -29,6 +29,15 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequestModel
         public RequestAction? RequestAction { get; set; }
         public RequestStatus? Status { get; set; }
         public string? Reason { get; set; }
+        public DateTime? EffectiveStartDate { get; set; }
+        public DateTime? EffectiveEndDate { get; set; }
+        public string? EffectiveStartPersianDate { get; set; }
+        public string? EffectiveEndPersianDate { get; set; }
+        public WeekdayMask? WeekdaysMask { get; set; }
+        public ShiftRequestPattern? TargetPattern { get; set; }
+        public ShiftRequestPattern? OddDayPattern { get; set; }
+        public ShiftRequestPattern? EvenDayPattern { get; set; }
+        public bool? IsMandatoryRule { get; set; }
         public int? SupervisorId { get; set; }
         public string? SupervisorFullName { get; set; }
         public string? SupervisorComment { get; set; }

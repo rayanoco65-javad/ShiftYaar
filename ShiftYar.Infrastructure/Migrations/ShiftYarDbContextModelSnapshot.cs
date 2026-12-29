@@ -1237,6 +1237,21 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<DateTime?>("CreateDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("EffectiveEndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EffectiveStartDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("EvenDayPattern")
+                        .HasColumnType("int");
+
+                    b.Property<bool?>("IsMandatoryRule")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("OddDayPattern")
+                        .HasColumnType("int");
+
                     b.Property<string>("Reason")
                         .HasColumnType("nvarchar(max)");
 
@@ -1261,6 +1276,9 @@ namespace ShiftYar.Infrastructure.Migrations
                     b.Property<int?>("SupervisorId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("TargetPattern")
+                        .HasColumnType("int");
+
                     b.Property<int?>("TheUserId")
                         .HasColumnType("int");
 
@@ -1268,6 +1286,9 @@ namespace ShiftYar.Infrastructure.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("WeekdaysMask")
                         .HasColumnType("int");
 
                     b.HasKey("Id");

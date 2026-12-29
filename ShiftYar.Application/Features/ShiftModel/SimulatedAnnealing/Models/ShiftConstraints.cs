@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ShiftYar.Application.DTOs.ProductivityModel;
 using ShiftYar.Application.Common.Utilities;
+using ShiftYar.Domain.Enums.ShiftRequestModel;
 using static ShiftYar.Domain.Enums.DepartmentModel.DepartmentEnums;
 using static ShiftYar.Domain.Enums.ShiftModel.ShiftEnums;
 using static ShiftYar.Domain.Enums.UserModel.UserEnums;
@@ -108,6 +109,9 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         public List<ShiftSlotConstraint> UnavailableShiftSlots { get; set; } = new List<ShiftSlotConstraint>(); // عدم حضور در شیفت مشخص
         public List<ShiftSlotConstraint> RequiredShiftSlots { get; set; } = new List<ShiftSlotConstraint>(); // حضور قطعی در شیفت مشخص
         public List<DateTime> RequiredPresenceDates { get; set; } = new List<DateTime>(); // حضور قطعی حداقل در یک شیفت آن روز
+        public List<WeeklyDayPatternRule> WeeklyDayPatternRules { get; set; } = new List<WeeklyDayPatternRule>();
+        public List<NightAllowedWeekdaysRule> NightAllowedWeekdaysRules { get; set; } = new List<NightAllowedWeekdaysRule>();
+        public List<OddEvenWeekdayPatternRule> OddEvenWeekdayPatternRules { get; set; } = new List<OddEvenWeekdayPatternRule>();
         public List<ShiftLabel> PreferredShifts { get; set; } = new List<ShiftLabel>();   //شیفت‌های ترجیحی
         public List<ShiftLabel> UnwantedShifts { get; set; } = new List<ShiftLabel>();    //شیفت‌های ناخواسته
         public int MaxConsecutiveShifts { get; set; } = 3;    //حداکثر شیفت‌های متوالی
@@ -174,6 +178,11 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
 
         public bool HasCoupledShiftRules =>
             MorningRequiresEvening || MorningRequiresNight || EveningRequiresMorning || NightRequiresMorning;
+
+        public bool HasAnyCoupledOrWeeklyPatternRules =>
+            HasCoupledShiftRules ||
+            WeeklyDayPatternRules.Any(r => UserWeeklyPatternRules.PatternIncludesCoupledPair(r.TargetPattern)) ||
+            OddEvenWeekdayPatternRules.Count > 0;
 
         /// <summary>عصر بعد از شب مجاز است (true = مجاز، false = ممنوع، null = تبعیت از دپارتمان).</summary>
         public bool? AllowEveningAfterNightShift { get; set; }
@@ -258,7 +267,9 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
             var approvedCount = RequiredShiftSlots.Count(s => s.Date.Date == date.Date);
             if (approvedCount >= list.Count) return true;
 
-            return AllowsCoupledSameDayPair(list[0], list[1]);
+            if (AllowsCoupledSameDayPair(list[0], list[1])) return true;
+
+            return UserWeeklyPatternRules.AllowsCoupledSameDayPairOnDate(this, list[0], list[1], date);
         }
 
         public bool CanBeShiftManager { get; set; }
@@ -545,6 +556,30 @@ namespace ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models
         /// (برای وقتی فرانت اشتباهاً Shift.Id را به‌جای ShiftLabel می‌فرستد).
         /// </summary>
         public int? ShiftId { get; set; }
+    }
+
+    public class WeeklyDayPatternRule
+    {
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public WeekdayMask WeekdaysMask { get; set; }
+        public ShiftRequestPattern TargetPattern { get; set; }
+        public bool IsMandatory { get; set; }
+    }
+
+    public class NightAllowedWeekdaysRule
+    {
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public WeekdayMask AllowedWeekdaysMask { get; set; }
+    }
+
+    public class OddEvenWeekdayPatternRule
+    {
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public ShiftRequestPattern OddDayPattern { get; set; }
+        public ShiftRequestPattern EvenDayPattern { get; set; }
     }
 
 

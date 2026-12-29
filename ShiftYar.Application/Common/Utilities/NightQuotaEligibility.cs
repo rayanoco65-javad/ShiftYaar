@@ -1,5 +1,6 @@
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
+using ShiftYar.Domain.Enums.ShiftRequestModel;
 using static ShiftYar.Domain.Enums.ShiftModel.ShiftEnums;
 
 namespace ShiftYar.Application.Common.Utilities;
@@ -22,6 +23,11 @@ public static class NightQuotaEligibility
         }
 
         if (!ShiftEligibilityResolver.MayEverTakeLabel(user, ShiftLabel.Night))
+        {
+            return false;
+        }
+
+        if (!ShiftEligibilityResolver.MayTakeLabelOnDate(user, ShiftLabel.Night, date))
         {
             return false;
         }
@@ -183,6 +189,20 @@ public static class NightQuotaEligibility
             }
 
             if (user.UnavailableShiftSlots.Any(x => x.Date == d && x.ShiftLabel == ShiftLabel.Night))
+            {
+                continue;
+            }
+
+            if (!UserWeeklyPatternRules.IsNightAllowedOnWeekday(user, d) &&
+                !user.RequiredShiftSlots.Any(x => x.Date == d && x.ShiftLabel == ShiftLabel.Night))
+            {
+                continue;
+            }
+
+            var weeklyRule = UserWeeklyPatternRules.GetMatchingWeeklyDayPattern(user, d);
+            if (weeklyRule != null &&
+                !UserWeeklyPatternRules.GetPatternLabels(weeklyRule.TargetPattern).Contains(ShiftLabel.Night) &&
+                !user.RequiredShiftSlots.Any(x => x.Date == d && x.ShiftLabel == ShiftLabel.Night))
             {
                 continue;
             }

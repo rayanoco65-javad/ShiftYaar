@@ -358,11 +358,21 @@
 | فیلد | نوع داده | ضروری | توضیح | محدودیت/اعتبارسنجی |
 |------|---------|-------|-------|---------------------|
 | UserId | int? | خیر | شناسه کاربر درخواست دهنده | - |
-| RequestPersianDate | string | خیر | تاریخ شمسی مورد درخواست کاربر | - |
-| RequestType | RequestType? | خیر | نوع درخواست | Enum: RequestType |
-| ShiftLabel | ShiftLabel? | خیر | برچسب شیفت | Enum: ShiftLabel |
-| RequestAction | RequestAction? | خیر | عمل درخواست | Enum: RequestAction |
+| RequestPersianDate | string | شرطی | تاریخ شمسی مورد درخواست کاربر | فقط برای درخواست‌های تک‌روزه (`FullDay = 0` یا `SpecificShift = 1`) الزامی است |
+| RequestType | RequestType? | خیر | نوع درخواست | `0=FullDay`, `1=SpecificShift`, `2=WeeklyDayPattern`, `3=NightAllowedWeekdays`, `4=OddEvenWeekdayPattern` |
+| ShiftLabel | ShiftLabel? | شرطی | برچسب شیفت (برای `SpecificShift`) | `0=Morning`, `1=Evening`, `2=Night` |
+| RequestAction | RequestAction? | خیر | عمل درخواست | `0=RequestToBeOnShift`, `1=RequestToBeOffShift` |
 | Reason | string | خیر | دلیل درخواست | - |
+| StartPersianDate | string? | شرطی | تاریخ شمسی شروع بازه اثر (برای درخواست‌های دوره‌ای نوع ۲، ۳، ۴) | همراه `EndPersianDate` یا جایگزین با `PersianYear` و `PersianMonth` |
+| EndPersianDate | string? | شرطی | تاریخ شمسی پایان بازه اثر (برای درخواست‌های دوره‌ای) | نباید قبل از شروع باشد |
+| PersianYear | int? | شرطی | سال شمسی (به‌جای شروع/پایان؛ برای بازه یک ماه کامل) | همراه `PersianMonth` |
+| PersianMonth | int? | شرطی | ماه شمسی `1..12` | همراه `PersianYear` |
+| WeekdaysMask | WeekdayMask? | شرطی | بیت‌مسک روزهای هفته (`Sat=1, Sun=2, Mon=4, Tue=8, Wed=16, Thu=32, Fri=64`) | برای `WeeklyDayPattern` و `NightAllowedWeekdays` (یا آرایه `Weekdays` ارسال شود) |
+| Weekdays | List\<DayOfWeek\>? | شرطی | آرایه روزهای هفته (`0=Sunday .. 6=Saturday`) | جایگزین خواناتر برای `WeekdaysMask` |
+| TargetPattern | ShiftRequestPattern? | شرطی | الگوی هدف برای `WeeklyDayPattern` | `0=Morning (M)`, `1=Evening (E)`, `2=Night (N)`, `3=MorningEvening (ME)`, `4=MorningNight (MN)` |
+| IsMandatoryRule | bool? | خیر | نوع الزام در `WeeklyDayPattern` | `false`/null = در صورت شیفت‌گرفتن این الگو باشد؛ `true` = حتماً در آن روزها این الگو گذاشته شود |
+| OddDayPattern | ShiftRequestPattern? | شرطی | الگوی روزهای فرد هفته (یکشنبه، سه‌شنبه، پنجشنبه) برای `OddEvenWeekdayPattern` | مقادیر `ShiftRequestPattern` (`0..4`) |
+| EvenDayPattern | ShiftRequestPattern? | شرطی | الگوی روزهای زوج هفته (شنبه، دوشنبه، چهارشنبه) برای `OddEvenWeekdayPattern` | مقادیر `ShiftRequestPattern` (`0..4`)؛ جمعه و شیفت شب مستثنی هستند |
 
 ---
 

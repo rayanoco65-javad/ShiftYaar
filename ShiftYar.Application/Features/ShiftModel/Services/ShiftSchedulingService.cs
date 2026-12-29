@@ -134,12 +134,14 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                 }
 
                 // جلوگیری از اجرای زمان‌بندی در صورت وجود درخواست‌های در وضعیت Pending در بازه هدف
+                var reqStartDate = DateConverter.ConvertToGregorianDate(request.StartDate).Date;
+                var reqEndDate = DateConverter.ConvertToGregorianDate(request.EndDate).Date;
                 var pendingExists = await _shiftRequestRepository.ExistsAsync(x =>
                     x.Status == Domain.Enums.ShiftRequestModel.RequestStatus.Pending &&
                     x.User != null &&
                     x.User.DepartmentId == request.DepartmentId &&
-                    x.RequestDate >= DateConverter.ConvertToGregorianDate(request.StartDate) &&
-                    x.RequestDate <= DateConverter.ConvertToGregorianDate(request.EndDate)
+                    ((x.RequestDate != null && x.RequestDate >= reqStartDate && x.RequestDate <= reqEndDate) ||
+                     (x.EffectiveStartDate != null && x.EffectiveEndDate != null && x.EffectiveStartDate <= reqEndDate && x.EffectiveEndDate >= reqStartDate))
                 );
                 if (pendingExists)
                 {
@@ -3346,6 +3348,130 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                     "LoadConstraints: Applied approved requests — OffFull={OffFull}, OffSlot={OffSlot}, OnFull={OnFull}, OnSlot={OnSlot}, SkippedIncomplete={Skipped}",
                     appliedOffFull, appliedOffSlot, appliedOnFull, appliedOnSlot, skippedIncomplete);
 
+                // بارگذاری درخواست‌های دوره‌ای/هفتگی تأییدشده (WeeklyDayPattern, NightAllowedWeekdays, OddEvenWeekdayPattern)
+                var (approvedRecurringInRange, _) = await _shiftRequestRepository.GetByFilterAsync(
+                    filter: new Application.Common.Filters.SimpleFilter<ShiftYar.Domain.Entities.ShiftRequestModel.ShiftRequest>(x =>
+                        x.Status == Domain.Enums.ShiftRequestModel.RequestStatus.Approved
+                        && x.EffectiveStartDate != null
+                        && x.EffectiveEndDate != null
+                        && x.EffectiveStartDate < scheduleEndExclusive
+                        && x.EffectiveEndDate >= scheduleStartDate)
+                );
+
+                var approvedRecurringItems = approvedRecurringInRange
+                    .Where(r => r.UserId.HasValue && departmentUserIds.Contains(r.UserId.Value))
+                    .ToList();
+
+                int appliedWeeklyRules = 0, appliedNightDayRules = 0, appliedOddEvenRules = 0;
+                foreach (var req in approvedRecurringItems)
+                {
+                    var uc = constraints.UserConstraints.FirstOrDefault(u => u.UserId == req.UserId);
+                    if (uc == null || !req.EffectiveStartDate.HasValue || !req.EffectiveEndDate.HasValue)
+                    {
+                        continue;
+                    }
+
+                    var ruleStart = DateTime.SpecifyKind(req.EffectiveStartDate.Value.Date, DateTimeKind.Unspecified);
+                    var ruleEnd = DateTime.SpecifyKind(req.EffectiveEndDate.Value.Date, DateTimeKind.Unspecified);
+
+                    if (req.RequestType == Domain.Enums.ShiftRequestModel.RequestType.WeeklyDayPattern &&
+                        req.WeekdaysMask.HasValue &&
+                        req.WeekdaysMask.Value != Domain.Enums.ShiftRequestModel.WeekdayMask.None &&
+                        req.TargetPattern.HasValue)
+                    {
+                        var isMandatory = req.IsMandatoryRule == true;
+                        uc.WeeklyDayPatternRules.Add(new WeeklyDayPatternRule
+                        {
+                            StartDate = ruleStart,
+                            EndDate = ruleEnd,
+                            WeekdaysMask = req.WeekdaysMask.Value,
+                            TargetPattern = req.TargetPattern.Value,
+                            IsMandatory = isMandatory
+                        });
+                        appliedWeeklyRules++;
+
+                        if (isMandatory)
+                        {
+                            var effStart = ruleStart > scheduleStartDate ? ruleStart : scheduleStartDate;
+                            var effEnd = ruleEnd < constraints.EndDate.Date ? ruleEnd : constraints.EndDate.Date;
+                            var patternLabels = UserWeeklyPatternRules.GetPatternLabels(req.TargetPattern.Value);
+
+                            for (var d = effStart; d <= effEnd; d = d.AddDays(1))
+                            {
+                                var mask = Domain.Enums.ShiftRequestModel.ShiftRequestEnumHelpers.ToWeekdayMask(d.DayOfWeek);
+                                if ((req.WeekdaysMask.Value & mask) == 0)
+                                {
+                                    continue;
+                                }
+
+                                // مرخصی تکی تأییدشده بر قانون تکرارشونده اجباری اولویت دارد
+                                if (uc.UnavailableDates.Any(ud => ud.Date == d.Date))
+                                {
+                                    continue;
+                                }
+
+                                foreach (var lbl in patternLabels)
+                                {
+                                    if (uc.UnavailableShiftSlots.Any(s => s.Date.Date == d.Date && s.ShiftLabel == lbl))
+                                    {
+                                        continue;
+                                    }
+
+                                    var (resolvedLabel, resolvedShiftId) = ResolveRequestShiftMapping(
+                                        (int)lbl, departmentShifts);
+                                    var slot = new ShiftSlotConstraint
+                                    {
+                                        Date = d,
+                                        ShiftLabel = resolvedLabel,
+                                        ShiftId = resolvedShiftId
+                                    };
+
+                                    if (!uc.RequiredShiftSlots.Any(s =>
+                                            s.Date.Date == slot.Date.Date &&
+                                            s.ShiftLabel == slot.ShiftLabel &&
+                                            s.ShiftId == slot.ShiftId))
+                                    {
+                                        uc.RequiredShiftSlots.Add(slot);
+                                        EnsureLabelPermitted(uc, slot.ShiftLabel);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (req.RequestType == Domain.Enums.ShiftRequestModel.RequestType.NightAllowedWeekdays &&
+                             req.WeekdaysMask.HasValue &&
+                             req.WeekdaysMask.Value != Domain.Enums.ShiftRequestModel.WeekdayMask.None)
+                    {
+                        uc.NightAllowedWeekdaysRules.Add(new NightAllowedWeekdaysRule
+                        {
+                            StartDate = ruleStart,
+                            EndDate = ruleEnd,
+                            AllowedWeekdaysMask = req.WeekdaysMask.Value
+                        });
+                        appliedNightDayRules++;
+                    }
+                    else if (req.RequestType == Domain.Enums.ShiftRequestModel.RequestType.OddEvenWeekdayPattern &&
+                             req.OddDayPattern.HasValue &&
+                             req.EvenDayPattern.HasValue)
+                    {
+                        uc.OddEvenWeekdayPatternRules.Add(new OddEvenWeekdayPatternRule
+                        {
+                            StartDate = ruleStart,
+                            EndDate = ruleEnd,
+                            OddDayPattern = req.OddDayPattern.Value,
+                            EvenDayPattern = req.EvenDayPattern.Value
+                        });
+                        appliedOddEvenRules++;
+                    }
+                }
+
+                if (appliedWeeklyRules + appliedNightDayRules + appliedOddEvenRules > 0)
+                {
+                    _logger.LogInformation(
+                        "LoadConstraints: Applied approved recurring requests — WeeklyPattern={Weekly}, NightWeekdays={NightDays}, OddEven={OddEven}",
+                        appliedWeeklyRules, appliedNightDayRules, appliedOddEvenRules);
+                }
+
                 // هشدار mismatch سال شمسی: درخواست‌های تأییدشده در سال دیگر برای همین ماه
                 try
                 {
@@ -3859,6 +3985,9 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         .Where(s => s.DateIndex >= 0 && s.DateIndex < ortoolsConstraints.NumDays)
                         .Distinct()
                         .ToList(),
+                    WeeklyDayPatternRules = user.WeeklyDayPatternRules.ToList(),
+                    NightAllowedWeekdaysRules = user.NightAllowedWeekdaysRules.ToList(),
+                    OddEvenWeekdayPatternRules = user.OddEvenWeekdayPatternRules.ToList(),
                     PreferredShifts = user.PreferredShifts,
                     UnwantedShifts = user.UnwantedShifts,
                     MaxConsecutiveShifts = user.MaxConsecutiveShifts,

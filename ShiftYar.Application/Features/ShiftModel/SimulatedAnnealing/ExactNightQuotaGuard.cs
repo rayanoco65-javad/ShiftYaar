@@ -1495,6 +1495,13 @@ public static class ExactNightQuotaGuard
 
             if (unavailDates.Contains(date)) continue;
             if (unavailNightSlots.Contains(date)) continue;
+            if (!UserWeeklyPatternRules.IsNightAllowedOnWeekday(user, date)) continue;
+            var weeklyRule = UserWeeklyPatternRules.GetMatchingWeeklyDayPattern(user, date);
+            if (weeklyRule != null &&
+                !UserWeeklyPatternRules.GetPatternLabels(weeklyRule.TargetPattern).Contains(ShiftLabel.Night))
+            {
+                continue;
+            }
             if (approvedNonNightSlots.Contains(date)) continue;
 
             // Rest rules with approved requests:
@@ -3740,7 +3747,7 @@ public static class ExactNightQuotaGuard
             return false;
         }
 
-        return ShiftEligibilityResolver.MayEverTakeLabel(user, ShiftLabel.Night)
+        return ShiftEligibilityResolver.MayTakeLabelOnDate(user, ShiftLabel.Night, date, constraints.StartDate)
                && (HasNightQuotaDeficit(solution, user)
                    || !MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(
                        solution, constraints, user, date));
@@ -3790,7 +3797,7 @@ public static class ExactNightQuotaGuard
             : 2;
         if (user != null)
         {
-            if (user.HasCoupledShiftRules && baseMax < 2)
+            if ((user.HasCoupledShiftRules || (date.HasValue && UserWeeklyPatternRules.HasDateCoupledRule(user, date.Value))) && baseMax < 2)
             {
                 baseMax = 2;
             }

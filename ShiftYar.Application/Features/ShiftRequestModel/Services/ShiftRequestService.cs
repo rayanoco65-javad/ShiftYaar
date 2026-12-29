@@ -84,9 +84,31 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     return ApiResponse<ShiftRequestDtoGet>.Fail("fبرای دپارتمان کاربر درخواست دهنده، سوپروایزر تعیین نشده است.");
 
                 var entity = _mapper.Map<ShiftRequest>(dto);
-                entity.RequestDate = DateConverter.ConvertToGregorianDate(dto.RequestPersianDate);
                 entity.SupervisorId = supervisorId;
                 entity.Status = RequestStatus.Pending;
+
+                if (ShiftRequestEnumHelpers.IsRecurringRuleType(entity.RequestType))
+                {
+                    var recurringError = await PrepareAndValidateRecurringRuleAsync(
+                        entity, dto, userDepatment, excludeRequestId: null, checkAgainstApprovedOnly: false);
+                    if (recurringError != null)
+                    {
+                        return ApiResponse<ShiftRequestDtoGet>.Fail(recurringError);
+                    }
+
+                    await _repository.AddAsync(entity);
+                    await _repository.SaveAsync();
+                    entity.User = userDepatment;
+                    var recurringResult = _mapper.Map<ShiftRequestDtoGet>(entity);
+                    return ApiResponse<ShiftRequestDtoGet>.Success(recurringResult, "درخواست با موفقیت ثبت شد.");
+                }
+
+                if (string.IsNullOrWhiteSpace(dto.RequestPersianDate))
+                {
+                    return ApiResponse<ShiftRequestDtoGet>.Fail("تاریخ مورد درخواست الزامی است.");
+                }
+
+                entity.RequestDate = DateConverter.ConvertToGregorianDate(dto.RequestPersianDate);
 
                 var isFixed = userDepatment?.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
                 var typeError = ValidateOnShiftRequestType(entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed);
@@ -258,7 +280,36 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 if (entity.Status != RequestStatus.Pending)
                     return ApiResponse<ShiftRequestDtoGet>.Fail("امکان ویرایش این درخواست وجود ندارد.");
 
+                var targetType = dto.RequestType ?? entity.RequestType;
+                if (ShiftRequestEnumHelpers.IsRecurringRuleType(targetType))
+                {
+                    _mapper.Map(dto, entity);
+                    entity.RequestDate = null;
+                    var recurringError = await PrepareAndValidateRecurringRuleAsync(
+                        entity, dto, entity.User, excludeRequestId: entity.Id, checkAgainstApprovedOnly: false);
+                    if (recurringError != null)
+                    {
+                        return ApiResponse<ShiftRequestDtoGet>.Fail(recurringError);
+                    }
+
+                    await _repository.SaveAsync();
+                    var recurringResult = _mapper.Map<ShiftRequestDtoGet>(entity);
+                    return ApiResponse<ShiftRequestDtoGet>.Success(recurringResult, "درخواست با موفقیت ویرایش شد.");
+                }
+
+                if (string.IsNullOrWhiteSpace(dto.RequestPersianDate))
+                {
+                    return ApiResponse<ShiftRequestDtoGet>.Fail("تاریخ مورد درخواست الزامی است.");
+                }
+
                 entity.RequestDate = DateConverter.ConvertToGregorianDate(dto.RequestPersianDate);
+                entity.EffectiveStartDate = null;
+                entity.EffectiveEndDate = null;
+                entity.WeekdaysMask = null;
+                entity.TargetPattern = null;
+                entity.OddDayPattern = null;
+                entity.EvenDayPattern = null;
+                entity.IsMandatoryRule = null;
 
                 _mapper.Map(dto, entity);
 
@@ -535,6 +586,12 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
 
         private async Task<string?> ValidateApprovalAsync(ShiftRequest entity)
         {
+            if (ShiftRequestEnumHelpers.IsRecurringRuleType(entity.RequestType))
+            {
+                return await ValidateRecurringRuleEntityAsync(
+                    entity, entity.User, excludeRequestId: entity.Id, checkAgainstApprovedOnly: true);
+            }
+
             var isFixed = entity.User?.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
             var typeError = ValidateOnShiftRequestType(entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed);
             if (typeError != null)
@@ -1154,6 +1211,344 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             }
 
             // شب تعطیل/آخرهفته: ExactHoliday فقط حداقل شیفت‌بندی است، نه سقف تأیید درخواست
+            return null;
+        }
+
+        private async Task<string?> PrepareAndValidateRecurringRuleAsync(
+            ShiftRequest entity,
+            ShiftRequestDtoAdd dto,
+            User? user,
+            int? excludeRequestId,
+            bool checkAgainstApprovedOnly)
+        {
+            entity.RequestDate = null;
+            entity.ShiftLabel = null;
+
+            if (entity.RequestType == RequestType.NightAllowedWeekdays)
+            {
+                entity.RequestAction ??= RequestAction.RequestToBeOnShift;
+            }
+            else
+            {
+                entity.RequestAction ??= RequestAction.RequestToBeOnShift;
+            }
+
+            // تعیین بازه اثر: از ماه/سال شمسی یا تاریخ شروع/پایان شمسی
+            if (dto.PersianYear.HasValue && dto.PersianMonth.HasValue)
+            {
+                if (dto.PersianMonth.Value < 1 || dto.PersianMonth.Value > 12)
+                {
+                    return "ماه شمسی باید بین ۱ تا ۱۲ باشد.";
+                }
+
+                var (monthStart, monthEnd, _) = PersianMonthDayCalendar.GetMonthBounds(
+                    dto.PersianYear.Value, dto.PersianMonth.Value);
+                entity.EffectiveStartDate = DateTime.SpecifyKind(monthStart, DateTimeKind.Unspecified);
+                entity.EffectiveEndDate = DateTime.SpecifyKind(monthEnd, DateTimeKind.Unspecified);
+            }
+            else if (!string.IsNullOrWhiteSpace(dto.StartPersianDate) || !string.IsNullOrWhiteSpace(dto.EndPersianDate))
+            {
+                if (string.IsNullOrWhiteSpace(dto.StartPersianDate) || string.IsNullOrWhiteSpace(dto.EndPersianDate))
+                {
+                    return "برای درخواست‌های دوره‌ای باید هر دو تاریخ شروع و پایان شمسی (یا سال و ماه شمسی) مشخص شود.";
+                }
+
+                entity.EffectiveStartDate = DateConverter.ConvertToGregorianDate(dto.StartPersianDate);
+                entity.EffectiveEndDate = DateConverter.ConvertToGregorianDate(dto.EndPersianDate);
+            }
+            else if (!string.IsNullOrWhiteSpace(dto.RequestPersianDate))
+            {
+                var refDate = DateConverter.ConvertToGregorianDate(dto.RequestPersianDate);
+                var pc = new PersianCalendar();
+                var (monthStart, monthEnd, _) = PersianMonthDayCalendar.GetMonthBounds(
+                    pc.GetYear(refDate), pc.GetMonth(refDate));
+                entity.EffectiveStartDate = DateTime.SpecifyKind(monthStart, DateTimeKind.Unspecified);
+                entity.EffectiveEndDate = DateTime.SpecifyKind(monthEnd, DateTimeKind.Unspecified);
+            }
+
+            if (dto.Weekdays != null && dto.Weekdays.Count > 0)
+            {
+                var mask = WeekdayMask.None;
+                foreach (var day in dto.Weekdays)
+                {
+                    mask |= ShiftRequestEnumHelpers.ToWeekdayMask(day);
+                }
+                entity.WeekdaysMask = mask;
+            }
+            else if (dto.WeekdaysMask.HasValue)
+            {
+                entity.WeekdaysMask = dto.WeekdaysMask.Value;
+            }
+
+            if (entity.RequestType == RequestType.WeeklyDayPattern)
+            {
+                entity.OddDayPattern = null;
+                entity.EvenDayPattern = null;
+                entity.IsMandatoryRule = dto.IsMandatoryRule ?? entity.IsMandatoryRule ?? false;
+            }
+            else if (entity.RequestType == RequestType.NightAllowedWeekdays)
+            {
+                entity.TargetPattern = null;
+                entity.OddDayPattern = null;
+                entity.EvenDayPattern = null;
+                entity.IsMandatoryRule = null;
+            }
+            else if (entity.RequestType == RequestType.OddEvenWeekdayPattern)
+            {
+                entity.WeekdaysMask = null;
+                entity.TargetPattern = null;
+                entity.IsMandatoryRule = null;
+            }
+
+            return await ValidateRecurringRuleEntityAsync(entity, user, excludeRequestId, checkAgainstApprovedOnly);
+        }
+
+        private async Task<string?> ValidateRecurringRuleEntityAsync(
+            ShiftRequest entity,
+            User? user,
+            int? excludeRequestId,
+            bool checkAgainstApprovedOnly)
+        {
+            if (!entity.UserId.HasValue)
+            {
+                return "شناسه کاربر الزامی است.";
+            }
+
+            if (!entity.EffectiveStartDate.HasValue || !entity.EffectiveEndDate.HasValue)
+            {
+                return "بازه زمانی (تاریخ شروع و پایان یا سال و ماه شمسی) برای این نوع درخواست الزامی است.";
+            }
+
+            var start = entity.EffectiveStartDate.Value.Date;
+            var end = entity.EffectiveEndDate.Value.Date;
+            if (end < start)
+            {
+                return "تاریخ پایان بازه نمی‌تواند قبل از تاریخ شروع باشد.";
+            }
+
+            if (entity.RequestType == RequestType.WeeklyDayPattern)
+            {
+                if (!entity.WeekdaysMask.HasValue || entity.WeekdaysMask.Value == WeekdayMask.None)
+                {
+                    return "برای درخواست الگوی روزهای خاص هفته، انتخاب حداقل یک روز هفته الزامی است.";
+                }
+
+                if (!entity.TargetPattern.HasValue || !Enum.IsDefined(typeof(ShiftRequestPattern), entity.TargetPattern.Value))
+                {
+                    return "برای درخواست الگوی روزهای خاص هفته، انتخاب الگوی شیفت (صبح، عصر، شب، صبح+عصر یا صبح+شب) الزامی است.";
+                }
+            }
+            else if (entity.RequestType == RequestType.NightAllowedWeekdays)
+            {
+                if (!entity.WeekdaysMask.HasValue || entity.WeekdaysMask.Value == WeekdayMask.None)
+                {
+                    return "برای درخواست محدودیت روزهای شب، انتخاب حداقل یک روز مجاز هفته الزامی است.";
+                }
+            }
+            else if (entity.RequestType == RequestType.OddEvenWeekdayPattern)
+            {
+                if (!entity.OddDayPattern.HasValue || !Enum.IsDefined(typeof(ShiftRequestPattern), entity.OddDayPattern.Value) ||
+                    !entity.EvenDayPattern.HasValue || !Enum.IsDefined(typeof(ShiftRequestPattern), entity.EvenDayPattern.Value))
+                {
+                    return "برای درخواست الگوی روزهای زوج و فرد، تعیین الگوی هر دو حالت (روزهای فرد و روزهای زوج) الزامی است.";
+                }
+            }
+
+            // بررسی تداخل با سایر درخواست‌های دوره‌ای کاربر در بازه هم‌پوشان
+            var (existingRequests, _) = await _repository.GetByFilterAsync(
+                new SimpleFilter<ShiftRequest>(r =>
+                    r.UserId == entity.UserId.Value &&
+                    r.EffectiveStartDate != null &&
+                    r.EffectiveEndDate != null &&
+                    r.EffectiveStartDate <= end &&
+                    r.EffectiveEndDate >= start &&
+                    (checkAgainstApprovedOnly
+                        ? r.Status == RequestStatus.Approved
+                        : (r.Status == RequestStatus.Approved || r.Status == RequestStatus.Pending))));
+
+            foreach (var other in existingRequests)
+            {
+                if (excludeRequestId.HasValue && other.Id == excludeRequestId.Value)
+                {
+                    continue;
+                }
+
+                if (!ShiftRequestEnumHelpers.IsRecurringRuleType(other.RequestType))
+                {
+                    continue;
+                }
+
+                var conflictMsg = CheckRecurringRuleConflict(entity, other);
+                if (conflictMsg != null)
+                {
+                    return conflictMsg;
+                }
+            }
+
+            // بررسی تداخل با تناوب هفتگی ماهانه (IsWeeklyAlternatingActive)
+            if (_dayShiftQuotaRepository != null &&
+                (entity.RequestType == RequestType.OddEvenWeekdayPattern ||
+                 (entity.RequestType == RequestType.WeeklyDayPattern &&
+                  entity.TargetPattern.HasValue &&
+                  UserWeeklyPatternRules.PatternIncludesDayShift(entity.TargetPattern.Value))))
+            {
+                var pc = new PersianCalendar();
+                var months = new HashSet<(int Year, int Month)>();
+                for (var d = start; d <= end; d = d.AddDays(1))
+                {
+                    months.Add((pc.GetYear(d), pc.GetMonth(d)));
+                }
+
+                foreach (var (y, m) in months)
+                {
+                    var (quotas, _) = await _dayShiftQuotaRepository.GetByFilterAsync(
+                        new SimpleFilter<UserMonthlyDayShiftQuota>(q =>
+                            q.UserId == entity.UserId.Value &&
+                            q.PersianYear == y &&
+                            q.PersianMonth == m &&
+                            q.IsWeeklyAlternatingActive));
+                    if (quotas.Any())
+                    {
+                        return
+                            $"این درخواست با تنظیم «تناوب هفتگی صبح/عصر» فعال برای کاربر در ماه {y}/{m:00} تداخل دارد. ابتدا تناوب هفتگی را غیرفعال کنید.";
+                    }
+                }
+            }
+
+            // بررسی امکان‌پذیری سهمیه شب ماهانه هنگام ثبت/تأیید محدودیت روزهای شب
+            if (entity.RequestType == RequestType.NightAllowedWeekdays && entity.WeekdaysMask.HasValue)
+            {
+                var allowNightAfterNight = user?.AllowNightShiftAfterNightShift ?? false;
+                if (user?.DepartmentId != null)
+                {
+                    var (settings, _) = await _deptSettingsRepository.GetByFilterAsync(
+                        new DepartmentSchedulingSettingsFilter { DepartmentId = user.DepartmentId.Value, PageNumber = 1, PageSize = 1 },
+                        includes: Array.Empty<string>());
+                    allowNightAfterNight = user.AllowNightShiftAfterNightShift ?? settings.FirstOrDefault()?.AllowNightShiftAfterNightShift ?? false;
+                }
+
+                var pc = new PersianCalendar();
+                var months = new HashSet<(int Year, int Month)>();
+                for (var d = start; d <= end; d = d.AddDays(1))
+                {
+                    months.Add((pc.GetYear(d), pc.GetMonth(d)));
+                }
+
+                foreach (var (y, m) in months)
+                {
+                    var (quotas, _) = await _monthlyNightQuotaRepository.GetByFilterAsync(
+                        new SimpleFilter<UserMonthlyNightQuota>(q =>
+                            q.UserId == entity.UserId.Value &&
+                            q.PersianYear == y &&
+                            q.PersianMonth == m));
+                    var quota = quotas.FirstOrDefault();
+                    if (quota?.ExactNightShiftCount is > 0)
+                    {
+                        var (mStart, mEnd, _) = PersianMonthDayCalendar.GetMonthBounds(y, m);
+                        var effStart = mStart > start ? mStart : start;
+                        var effEnd = mEnd < end ? mEnd : end;
+
+                        var allowedDates = new List<DateTime>();
+                        for (var d = effStart; d <= effEnd; d = d.AddDays(1))
+                        {
+                            var mask = ShiftRequestEnumHelpers.ToWeekdayMask(d.DayOfWeek);
+                            if ((entity.WeekdaysMask.Value & mask) != 0)
+                            {
+                                allowedDates.Add(d);
+                            }
+                        }
+
+                        var maxFeasible = allowedDates.Count;
+                        if (!allowNightAfterNight && allowedDates.Count > 1)
+                        {
+                            maxFeasible = 0;
+                            DateTime? last = null;
+                            foreach (var ad in allowedDates)
+                            {
+                                if (!last.HasValue || (ad - last.Value).TotalDays > 1)
+                                {
+                                    maxFeasible++;
+                                    last = ad;
+                                }
+                            }
+                        }
+
+                        if (quota.ExactNightShiftCount.Value > maxFeasible)
+                        {
+                            return
+                                $"با روزهای انتخاب‌شده در ماه {y}/{m:00} حداکثر {maxFeasible} شیفت شب قابل تخصیص است، " +
+                                $"در حالی که سهمیه شب کاربر {quota.ExactNightShiftCount.Value} ثبت شده است. لطفاً روزهای بیشتری انتخاب کنید یا سهمیه شب را کاهش دهید.";
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static string? CheckRecurringRuleConflict(ShiftRequest candidate, ShiftRequest existing)
+        {
+            if (candidate.RequestType == RequestType.OddEvenWeekdayPattern &&
+                existing.RequestType == RequestType.OddEvenWeekdayPattern)
+            {
+                return "برای این کاربر در این بازه زمانی قبلاً یک درخواست الگوی روزهای زوج و فرد ثبت شده است و امکان ثبت همزمان دو الگوی زوج/فرد وجود ندارد.";
+            }
+
+            if (candidate.RequestType == RequestType.NightAllowedWeekdays &&
+                existing.RequestType == RequestType.NightAllowedWeekdays)
+            {
+                return "برای این کاربر در این بازه زمانی قبلاً یک درخواست محدودیت روزهای شب ثبت شده است. در صورت نیاز آن را ویرایش یا رد کنید.";
+            }
+
+            if (candidate.RequestType == RequestType.WeeklyDayPattern &&
+                existing.RequestType == RequestType.WeeklyDayPattern)
+            {
+                var cMask = candidate.WeekdaysMask ?? WeekdayMask.None;
+                var eMask = existing.WeekdaysMask ?? WeekdayMask.None;
+                if ((cMask & eMask) != WeekdayMask.None)
+                {
+                    return "در این بازه زمانی برای برخی از روزهای هفته انتخاب‌شده قبلاً الگوی هفتگی دیگری ثبت شده است و با این درخواست تداخل دارد.";
+                }
+            }
+
+            if ((candidate.RequestType == RequestType.WeeklyDayPattern && existing.RequestType == RequestType.OddEvenWeekdayPattern) ||
+                (candidate.RequestType == RequestType.OddEvenWeekdayPattern && existing.RequestType == RequestType.WeeklyDayPattern))
+            {
+                var weekly = candidate.RequestType == RequestType.WeeklyDayPattern ? candidate : existing;
+                var oddEven = candidate.RequestType == RequestType.OddEvenWeekdayPattern ? candidate : existing;
+                var mask = weekly.WeekdaysMask ?? WeekdayMask.None;
+                var nonFridayMask = mask & ~WeekdayMask.Friday;
+
+                if (nonFridayMask != WeekdayMask.None &&
+                    weekly.TargetPattern.HasValue &&
+                    UserWeeklyPatternRules.PatternIncludesDayShift(weekly.TargetPattern.Value))
+                {
+                    // بررسی اینکه آیا در هیچ‌یک از روزهای انتخابیِ غیراستثنا الگوی متفاوتی با زوج/فرد وجود دارد یا خیر
+                    var allWeekdays = new[]
+                    {
+                        DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday,
+                        DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday
+                    };
+
+                    foreach (var dow in allWeekdays)
+                    {
+                        if ((nonFridayMask & ShiftRequestEnumHelpers.ToWeekdayMask(dow)) == 0)
+                        {
+                            continue;
+                        }
+
+                        var expected = ShiftRequestEnumHelpers.IsEvenPersianWeekday(dow)
+                            ? oddEven.EvenDayPattern
+                            : oddEven.OddDayPattern;
+
+                        if (expected != weekly.TargetPattern || weekly.IsMandatoryRule == true)
+                        {
+                            return "این درخواست با درخواست الگوی روزهای زوج و فرد کاربر در همان بازه زمانی تداخل دارد. برای روزهای خاص می‌توانید درخواست شیفت یا مرخصی تکی ثبت کنید.";
+                        }
+                    }
+                }
+            }
+
             return null;
         }
     }

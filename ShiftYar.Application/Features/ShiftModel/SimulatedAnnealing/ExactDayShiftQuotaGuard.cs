@@ -711,8 +711,12 @@ public static class ExactDayShiftQuotaGuard
 
     private static bool IsCoupledAssignment(ShiftSolution solution, UserConstraint user, SaShiftAssignment assignment)
     {
-        if (!user.HasCoupledShiftRules) return false;
         var labels = solution.GetUserAssignments(user.UserId, assignment.Date).Select(a => a.ShiftLabel).ToList();
+        if (UserWeeklyPatternRules.IsDateCoupledAssignment(user, labels, assignment.ShiftLabel, assignment.Date, 2))
+        {
+            return true;
+        }
+        if (!user.HasCoupledShiftRules) return false;
         if (assignment.ShiftLabel == ShiftLabel.Morning)
         {
             if ((user.MorningRequiresEvening || user.EveningRequiresMorning) && labels.Contains(ShiftLabel.Evening)) return true;

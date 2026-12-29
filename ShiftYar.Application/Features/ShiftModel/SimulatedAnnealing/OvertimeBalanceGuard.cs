@@ -1853,14 +1853,26 @@ public static class OvertimeBalanceGuard
             return false;
         }
 
+        var sameDayOthers = solution.GetUserAssignments(donor.UserId, assignment.Date)
+            .Where(a => !a.IsOnCall && a.ShiftId != assignment.ShiftId)
+            .ToList();
+
         if (donor.HasCoupledShiftRules)
         {
-            var sameDayOthers = solution.GetUserAssignments(donor.UserId, assignment.Date)
-                .Where(a => !a.IsOnCall && a.ShiftId != assignment.ShiftId);
             if (sameDayOthers.Any(other => donor.GetRequiredCoupledShift(other.ShiftLabel) == assignment.ShiftLabel))
             {
                 return false;
             }
+        }
+
+        var maxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
+            ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+            : 2;
+        if (UserWeeklyPatternRules.GetRequiredCoupledLabelsOnDate(
+                donor, sameDayOthers.Select(o => o.ShiftLabel), assignment.Date, maxPerDay)
+            .Contains(assignment.ShiftLabel))
+        {
+            return false;
         }
 
         if (assignment.ShiftLabel == ShiftLabel.Morning && donor.ExactMorningShiftCount.HasValue)
@@ -1969,6 +1981,9 @@ public static class OvertimeBalanceGuard
         }
 
         var existing = solution.GetUserAssignments(user.UserId, date).Select(a => a.ShiftLabel).ToList();
+        var maxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
+            ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+            : 2;
         if (user.HasCoupledShiftRules)
         {
             var requiredCoupled = user.GetRequiredCoupledShift(label);
@@ -1977,9 +1992,12 @@ public static class OvertimeBalanceGuard
                 return false;
             }
         }
-        var maxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
-            ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
-            : 2;
+        var dateCoupled = UserWeeklyPatternRules.GetRequiredCoupledLabelsOnDate(
+            user, existing.Append(label), date, maxPerDay);
+        if (dateCoupled.Any(req => !existing.Contains(req) && req != label))
+        {
+            return false;
+        }
         var approvedCount = user.RequiredShiftSlots.Count(s => s.Date.Date == date.Date);
         var effectiveMax = Math.Max(maxPerDay, approvedCount);
 

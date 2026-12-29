@@ -1,3 +1,4 @@
+using ShiftYar.Application.Common.Utilities;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
 using System;
 using System.Collections.Generic;
@@ -20,13 +21,17 @@ public static class CoupledShiftRuleGuard
     public static void Enforce(ShiftSolution solution, ShiftConstraints constraints)
     {
         var usersWithCoupledRules = constraints.UserConstraints
-            .Where(u => u.HasCoupledShiftRules)
+            .Where(u => u.HasAnyCoupledOrWeeklyPatternRules)
             .ToList();
 
         if (usersWithCoupledRules.Count == 0)
         {
             return;
         }
+
+        var maxShiftsPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
+            ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+            : 2;
 
         foreach (var user in usersWithCoupledRules)
         {
@@ -50,6 +55,12 @@ public static class CoupledShiftRuleGuard
                     }
                 }
 
+                foreach (var dateReq in UserWeeklyPatternRules.GetRequiredCoupledLabelsOnDate(
+                    user, currentLabels, date, maxShiftsPerDay))
+                {
+                    requiredCoupledLabels.Add(dateReq);
+                }
+
                 foreach (var reqLabel in requiredCoupledLabels)
                 {
                     if (currentLabels.Contains(reqLabel))
@@ -63,7 +74,9 @@ public static class CoupledShiftRuleGuard
                     {
                         // کاربر برای شیفت مقید عدم‌حضور دارد؛ شیفت محرک غیرمجاز را حذف می‌کنیم
                         var triggerAssignments = group
-                            .Where(a => user.GetRequiredCoupledShift(a.ShiftLabel) == reqLabel)
+                            .Where(a => user.GetRequiredCoupledShift(a.ShiftLabel) == reqLabel ||
+                                        UserWeeklyPatternRules.GetRequiredCoupledLabelsOnDate(
+                                            user, new[] { a.ShiftLabel }, date, maxShiftsPerDay).Contains(reqLabel))
                             .ToList();
 
                         foreach (var trig in triggerAssignments)
@@ -93,13 +106,17 @@ public static class CoupledShiftRuleGuard
         var violations = new List<string>();
 
         var usersWithCoupledRules = constraints.UserConstraints
-            .Where(u => u.HasCoupledShiftRules)
+            .Where(u => u.HasAnyCoupledOrWeeklyPatternRules)
             .ToList();
 
         if (usersWithCoupledRules.Count == 0)
         {
             return violations;
         }
+
+        var maxShiftsPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
+            ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+            : 2;
 
         foreach (var user in usersWithCoupledRules)
         {
@@ -118,23 +135,24 @@ public static class CoupledShiftRuleGuard
                     var reqLabel = user.GetRequiredCoupledShift(assignment.ShiftLabel);
                     if (reqLabel.HasValue && !currentLabels.Contains(reqLabel.Value))
                     {
-                        var triggerNameFa = assignment.ShiftLabel switch
-                        {
-                            ShiftLabel.Morning => "صبح",
-                            ShiftLabel.Evening => "عصر",
-                            ShiftLabel.Night => "شب",
-                            _ => assignment.ShiftLabel.ToString()
-                        };
-                        var reqNameFa = reqLabel.Value switch
-                        {
-                            ShiftLabel.Morning => "صبح",
-                            ShiftLabel.Evening => "عصر",
-                            ShiftLabel.Night => "شب",
-                            _ => reqLabel.Value.ToString()
-                        };
+                        var triggerNameFa = ToPersianShiftName(assignment.ShiftLabel);
+                        var reqNameFa = ToPersianShiftName(reqLabel.Value);
 
                         violations.Add(
                             $"نقض شیفت مقید: کاربر {user.UserId} ({user.UserName}) در تاریخ {date:yyyy-MM-dd} دارای شیفت {triggerNameFa} است و طبق تنظیمات پرسنل، باید شیفت {reqNameFa} همان روز را نیز دریافت کند.");
+                    }
+                }
+
+                var weeklyCoupled = UserWeeklyPatternRules.GetRequiredCoupledLabelsOnDate(
+                    user, currentLabels, date, maxShiftsPerDay);
+                foreach (var missingLabel in weeklyCoupled)
+                {
+                    if (!currentLabels.Contains(missingLabel) &&
+                        !user.UnavailableDates.Any(ud => ud.Date == date) &&
+                        !user.UnavailableShiftSlots.Any(s => s.Date.Date == date && s.ShiftLabel == missingLabel))
+                    {
+                        violations.Add(
+                            $"نقض الگوی شیفت ترکیبی هفتگی: کاربر {user.UserId} ({user.UserName}) در تاریخ {date:yyyy-MM-dd} بر اساس درخواست تأییدشده باید شیفت {ToPersianShiftName(missingLabel)} را نیز همراه شیفت این روز دریافت کند.");
                     }
                 }
             }
@@ -142,4 +160,12 @@ public static class CoupledShiftRuleGuard
 
         return violations;
     }
+
+    private static string ToPersianShiftName(ShiftLabel label) => label switch
+    {
+        ShiftLabel.Morning => "صبح",
+        ShiftLabel.Evening => "عصر",
+        ShiftLabel.Night => "شب",
+        _ => label.ToString()
+    };
 }

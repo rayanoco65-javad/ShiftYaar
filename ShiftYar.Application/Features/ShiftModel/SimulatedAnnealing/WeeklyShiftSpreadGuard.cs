@@ -310,6 +310,11 @@ public static class WeeklyShiftSpreadGuard
             return true;
         }
 
+        if (UserWeeklyPatternRules.HasDateCoupledRule(user, assignment.Date))
+        {
+            return true;
+        }
+
         return user.RequiredShiftSlots.Any(s =>
             s.Date.Date == assignment.Date.Date && s.ShiftLabel == assignment.ShiftLabel);
     }

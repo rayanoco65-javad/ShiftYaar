@@ -1,5 +1,6 @@
 using ShiftYar.Application.Features.ShiftModel.Services;
 using ShiftYar.Application.Features.ShiftModel.SimulatedAnnealing.Models;
+using ShiftYar.Domain.Enums.ShiftRequestModel;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -235,6 +236,18 @@ public static class ShiftEligibilityResolver
             return true;
         }
 
+        // بررسی قوانین درخواست‌های هفتگی / زوج-فرد / روزهای مجاز شب
+        if (!UserWeeklyPatternRules.MayTakeLabelOnDate(user, label, date))
+        {
+            return false;
+        }
+
+        var weeklyRule = UserWeeklyPatternRules.GetMatchingWeeklyDayPattern(user, date);
+        if (weeklyRule != null && UserWeeklyPatternRules.GetPatternLabels(weeklyRule.TargetPattern).Contains(label))
+        {
+            return true;
+        }
+
         // بررسی قانون تناوب هفتگی شیفت‌های روزانه (صبح و عصر)
         if (user.IsWeeklyAlternatingActive && user.FirstWeekShiftLabel.HasValue &&
             (label == ShiftLabel.Morning || label == ShiftLabel.Evening))
@@ -320,6 +333,30 @@ public static class ShiftEligibilityResolver
 
             return DailyAssignmentRules.CanAddShift(
                 existingOnDay, newLabel, effectiveMax, forbidDuplicateLabels);
+        }
+
+        // بررسی قوانین درخواست‌های هفتگی / زوج-فرد / روزهای مجاز شب
+        if (date.HasValue)
+        {
+            if (!UserWeeklyPatternRules.MayTakeLabelOnDate(user, newLabel, date.Value))
+            {
+                return false;
+            }
+
+            var weeklyRule = UserWeeklyPatternRules.GetMatchingWeeklyDayPattern(user, date.Value);
+            if (weeklyRule != null && UserWeeklyPatternRules.GetPatternLabels(weeklyRule.TargetPattern).Contains(newLabel))
+            {
+                var effectiveWeeklyMax = UserWeeklyPatternRules.PatternIncludesCoupledPair(weeklyRule.TargetPattern)
+                    ? Math.Max(maxShiftsPerDay, 2)
+                    : maxShiftsPerDay;
+                if (!DailyAssignmentRules.CanAddShift(existingOnDay, newLabel, effectiveWeeklyMax, forbidDuplicateLabels))
+                {
+                    return false;
+                }
+
+                var allowedLabels = UserWeeklyPatternRules.GetPatternLabels(weeklyRule.TargetPattern);
+                return existingOnDay.Append(newLabel).All(l => allowedLabels.Contains(l));
+            }
         }
 
         // پرسنل شیفت ثابت در صورتی که درخواست تأییدشده‌ای برای این شیفت در این تاریخ نداشته باشند
