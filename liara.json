@@ -1,0 +1,27 @@
+{
+  "platform": "dotnet",
+  "port": 80,
+  "dotnet": {
+    "version": "9.0",
+    "csprojectFile": "ShiftYar.Api/ShiftYar.Api.csproj",
+    "finalDllName": "ShiftYar.Api.dll"
+  },
+  "disks": [
+    {
+      "name": "images",
+      "mountTo": "wwwroot/images"
+    },
+    {
+      "name": "video",
+      "mountTo": "wwwroot/videos"
+    },
+    {
+      "name": "files",
+      "mountTo": "wwwroot/files"
+    },
+    {
+      "name": "documents",
+      "mountTo": "wwwroot/documents"
+    }
+  ]
+}

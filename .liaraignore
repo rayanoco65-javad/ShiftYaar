@@ -1,0 +1,17 @@
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+.git/
+.github/
+logs/
+TempChecker/
+tests/
+*.user
+*.suo
+*.log
+*.tmp
+*.temp
+appsettings.Development.json
+appsettings.Local.json
