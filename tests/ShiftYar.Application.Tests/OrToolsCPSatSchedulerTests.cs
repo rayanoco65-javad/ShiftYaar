@@ -207,4 +207,127 @@ public class OrToolsCPSatSchedulerTests
         Assert.True(seniorCount >= juniorCount, $"Expected Senior ({seniorCount}) >= Junior ({juniorCount})");
         Assert.True(seniorCount >= noConsentCount, $"Expected Senior ({seniorCount}) >= NoConsent ({noConsentCount})");
     }
+
+    [Fact]
+    public void Optimize_NightOnDayBeforeApprovedMorningSlot_EnforcesAdjacentRestWhenOnlyNextDayIsRequired()
+    {
+        var startDate = new DateTime(2026, 12, 22);
+        var endDate = startDate.AddDays(1);
+
+        var constraints = new OrToolsConstraints
+        {
+            DepartmentId = 1,
+            StartDate = startDate,
+            EndDate = endDate,
+            GlobalConstraints = new OrToolsGlobalConstraints { MaxShiftsPerDay = 1 },
+            HardRules = new OrToolsHardRules
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMaxConsecutiveShifts = true,
+                EnforceSpecialtyCapacity = true,
+                AllowEveningAfterNightShift = false,
+                AllowNightShiftAfterNightShift = false
+            },
+            ShiftRequirements = new List<OrToolsShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 1, ShiftIndex = 0, ShiftLabel = ShiftLabel.Morning, DurationMinutes = 360,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                },
+                new()
+                {
+                    ShiftId = 2, ShiftIndex = 1, ShiftLabel = ShiftLabel.Night, DurationMinutes = 720,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                }
+            },
+            UserConstraints = new List<OrToolsUserConstraint>
+            {
+                new()
+                {
+                    UserId = 1, UserIndex = 0, UserName = "User1", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Night,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
+                    ExactNightShiftCount = 1,
+                    RequiredShiftSlots = new List<(int DateIndex, ShiftLabel Label)> { (1, ShiftLabel.Morning) }
+                },
+                new()
+                {
+                    UserId = 2, UserIndex = 1, UserName = "User2", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Night,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
+                    ExactNightShiftCount = 1
+                }
+            }
+        };
+
+        var scheduler = new OrToolsCPSatScheduler(constraints, new OrToolsParameters { MaxTimeInSeconds = 10, NumSearchWorkers = 1 });
+        var solution = scheduler.Optimize();
+
+        Assert.True(solution.Status == OrToolsSolverStatus.Optimal || solution.Status == OrToolsSolverStatus.Feasible);
+        var u1Day0Night = solution.Assignments.Values.Any(a => a.UserId == 1 && a.Date.Date == startDate && a.ShiftLabel == ShiftLabel.Night);
+        var u1Day1Morning = solution.Assignments.Values.Any(a => a.UserId == 1 && a.Date.Date == endDate && a.ShiftLabel == ShiftLabel.Morning);
+        Assert.False(u1Day0Night);
+        Assert.True(u1Day1Morning);
+    }
+
+    [Fact]
+    public void Optimize_EnforcesSameDayComboPermission_DoesNotDoubleBookSingleShiftUsers()
+    {
+        var startDate = new DateTime(2026, 12, 22);
+        var constraints = new OrToolsConstraints
+        {
+            DepartmentId = 1,
+            StartDate = startDate,
+            EndDate = startDate,
+            GlobalConstraints = new OrToolsGlobalConstraints { MaxShiftsPerDay = 2 },
+            HardRules = new OrToolsHardRules
+            {
+                ForbidDuplicateDailyAssignments = true,
+                EnforceMaxShiftsPerDay = true,
+                EnforceMaxConsecutiveShifts = true,
+                EnforceSpecialtyCapacity = true
+            },
+            ShiftRequirements = new List<OrToolsShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 1, ShiftIndex = 0, ShiftLabel = ShiftLabel.Morning, DurationMinutes = 360,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                },
+                new()
+                {
+                    ShiftId = 2, ShiftIndex = 1, ShiftLabel = ShiftLabel.Evening, DurationMinutes = 360,
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                }
+            },
+            UserConstraints = new List<OrToolsUserConstraint>
+            {
+                new()
+                {
+                    UserId = 1, UserIndex = 0, UserName = "SingleShiftA", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6
+                },
+                new()
+                {
+                    UserId = 2, UserIndex = 1, UserName = "SingleShiftB", IsActive = true, SpecialtyId = 1,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening,
+                    MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6
+                }
+            }
+        };
+
+        var scheduler = new OrToolsCPSatScheduler(constraints, new OrToolsParameters { MaxTimeInSeconds = 10, NumSearchWorkers = 1 });
+        var solution = scheduler.Optimize();
+
+        Assert.True(solution.Status == OrToolsSolverStatus.Optimal || solution.Status == OrToolsSolverStatus.Feasible);
+        Assert.Single(solution.Assignments.Values, a => a.UserId == 1);
+        Assert.Single(solution.Assignments.Values, a => a.UserId == 2);
+    }
 }

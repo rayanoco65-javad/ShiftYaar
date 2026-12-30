@@ -118,6 +118,13 @@ public static class ExactNightQuotaGuard
         ShiftSolution solution,
         ShiftConstraints constraints,
         List<(int ShiftId, DateTime Date, int SpecialtyId)> clearedDaySlots)
+        => RefillClearedDaySlotsTracking(solution, constraints, clearedDaySlots, null);
+
+    private static void RefillClearedDaySlotsTracking(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        List<(int ShiftId, DateTime Date, int SpecialtyId)> clearedDaySlots,
+        List<SaShiftAssignment>? addedAssignments)
     {
         foreach (var slot in clearedDaySlots.Distinct())
         {
@@ -134,8 +141,8 @@ public static class ExactNightQuotaGuard
             }
 
             var isHoliday = constraints.IsHoliday(slot.Date);
-            var reqCount = specReq.ForDay(isHoliday).RequiredTotalCount;
-            var totalReqCount = shiftReq.SpecialtyRequirements.Sum(s => s.ForDay(isHoliday).RequiredTotalCount);
+            var reqCount = specReq.ForDate(slot.Date, isHoliday).RequiredTotalCount;
+            var totalReqCount = shiftReq.SpecialtyRequirements.Sum(s => s.ForDate(slot.Date, isHoliday).RequiredTotalCount);
 
             while (true)
             {
@@ -161,6 +168,14 @@ public static class ExactNightQuotaGuard
                 }
 
                 solution.AddAssignment(candidate.UserId, slot.ShiftId, slot.Date, shiftReq.ShiftLabel, isOnCall: false);
+                addedAssignments?.Add(new SaShiftAssignment
+                {
+                    UserId = candidate.UserId,
+                    ShiftId = slot.ShiftId,
+                    Date = slot.Date,
+                    ShiftLabel = shiftReq.ShiftLabel,
+                    IsOnCall = false
+                });
             }
         }
     }
@@ -515,7 +530,7 @@ public static class ExactNightQuotaGuard
             if (totalDeficit <= 0) break;
 
             var specialtyReq = nightShift.SpecialtyRequirements.FirstOrDefault();
-            var day = specialtyReq?.ForDay(constraints.IsHoliday(vacantDate));
+            var day = specialtyReq?.ForDate(vacantDate, constraints.IsHoliday(vacantDate));
             var reqCount = day?.RequiredTotalCount ?? 4;
 
             var currentAssignees = solution.GetShiftAssignments(nightShift.ShiftId, vacantDate)
@@ -2450,7 +2465,7 @@ public static class ExactNightQuotaGuard
         var totalRegular = solution.GetShiftAssignments(nightShift.ShiftId, date)
             .Count(a => !a.IsOnCall && a.UserId != ignoreUserId);
         var totalCapacity = nightShift.SpecialtyRequirements
-            .Sum(r => r.ForDay(isHoliday).RequiredTotalCount);
+            .Sum(r => r.ForDate(date, isHoliday).RequiredTotalCount);
         if (totalCapacity <= 0 || totalRegular >= totalCapacity)
         {
             return false;
@@ -2463,7 +2478,7 @@ public static class ExactNightQuotaGuard
             return true;
         }
 
-        var day = specialtyReq.ForDay(isHoliday);
+        var day = specialtyReq.ForDate(date, isHoliday);
         if (day.RequiredTotalCount <= 0)
         {
             return false;
@@ -2997,7 +3012,7 @@ public static class ExactNightQuotaGuard
             {
                 if (nightShift == null) return false;
                 var isHoliday = constraints.IsHoliday(d);
-                var cap = nightShift.SpecialtyRequirements.Sum(r => r.ForDay(isHoliday).RequiredTotalCount);
+                var cap = nightShift.SpecialtyRequirements.Sum(r => r.ForDate(d, isHoliday).RequiredTotalCount);
                 if (cap > 0) return true;
                 return constraints.UserConstraints.Any(u =>
                     u.RequiredShiftSlots.Any(s => s.Date.Date == d.Date && s.ShiftLabel == ShiftLabel.Night));
@@ -3096,7 +3111,7 @@ public static class ExactNightQuotaGuard
                         continue;
                     }
 
-                    var fromDayReq = nightShift.SpecialtyRequirements.Sum(s => s.ForDay(constraints.IsHoliday(night.Date)).RequiredTotalCount);
+                    var fromDayReq = nightShift.SpecialtyRequirements.Sum(s => s.ForDate(night.Date, constraints.IsHoliday(night.Date)).RequiredTotalCount);
                     var fromCurrentAssignees = solution.GetShiftAssignments(nightShift.ShiftId, night.Date).Count(a => !a.IsOnCall);
                     if (fromCurrentAssignees > fromDayReq
                         && IsFeasibleNightDate(solution, constraints, user, nightShift, target, holidayOnly: false, ignoreUserNightOnDate: false)
@@ -3253,6 +3268,14 @@ public static class ExactNightQuotaGuard
                 return;
             }
 
+            var respViolationsBefore = ShiftResponsibilityRules.IsApplicable(constraints)
+                ? ShiftResponsibilityRules.GetViolations(solution, constraints).Count
+                : 0;
+            var underCapBefore = ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints).Count;
+            var adjBefore = AdjacentShiftRestGuard.GetViolations(solution, constraints).Count;
+            var consecBefore = MaxConsecutiveWorkdayRules.GetViolations(solution, constraints).Count;
+            var coupledBefore = CoupledShiftRuleGuard.GetViolations(solution, constraints).Count;
+
             var fromDate = bestFrom.Date.Date;
             var toDate = bestTo.Value.Date;
 
@@ -3282,10 +3305,36 @@ public static class ExactNightQuotaGuard
                 solution.AddAssignment(user.UserId, nightShift.ShiftId, toDate, ShiftLabel.Night, false, isSkeleton: userWasSkeleton);
                 solution.AddAssignment(swapUserId.Value, nightShift.ShiftId, fromDate, ShiftLabel.Night, false, isSkeleton: swapWasSkeleton);
 
+                var localCleared = clearedUserAsgs.Concat(clearedOtherAsgs).ToList();
+                var addedRefills = new List<SaShiftAssignment>();
+                var localClearedSlots = localCleared
+                    .Select(c => (c.ShiftId, Date: c.Date.Date, SpecialtyId: c.UserId == user.UserId ? user.SpecialtyId : other.SpecialtyId))
+                    .Distinct()
+                    .ToList();
+                if (localClearedSlots.Count > 0)
+                {
+                    RefillClearedDaySlotsTracking(solution, constraints, localClearedSlots, addedRefills);
+                }
+
+                var breaksResp = ShiftResponsibilityRules.IsApplicable(constraints)
+                    && ShiftResponsibilityRules.GetViolations(solution, constraints).Count > respViolationsBefore;
+                var breaksUnderCap = localClearedSlots.Count > 0
+                    && ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints).Count > underCapBefore;
+                var breaksAdjOrConsec = AdjacentShiftRestGuard.GetViolations(solution, constraints).Count > adjBefore
+                    || MaxConsecutiveWorkdayRules.GetViolations(solution, constraints).Count > consecBefore
+                    || CoupledShiftRuleGuard.GetViolations(solution, constraints).Count > coupledBefore;
+
                 if (!IsSlotManagerMixSatisfied(solution, constraints, nightShift, fromDate) ||
                     !IsSlotManagerMixSatisfied(solution, constraints, nightShift, toDate) ||
-                    ShiftCoverageGuard.HasAnyOverCapacity(solution, constraints))
+                    ShiftCoverageGuard.HasAnyOverCapacity(solution, constraints) ||
+                    breaksResp ||
+                    breaksUnderCap ||
+                    breaksAdjOrConsec)
                 {
+                    foreach (var added in addedRefills)
+                    {
+                        solution.RemoveAssignment(added.UserId, added.ShiftId, added.Date, force: true);
+                    }
                     solution.UnlockSkeletonAssignment(user.UserId, nightShift.ShiftId, toDate);
                     solution.UnlockSkeletonAssignment(swapUserId.Value, nightShift.ShiftId, fromDate);
                     solution.RemoveAssignment(user.UserId, nightShift.ShiftId, toDate, force: true);
@@ -3297,6 +3346,7 @@ public static class ExactNightQuotaGuard
                     {
                         solution.AddAssignment(cleared.UserId, cleared.ShiftId, cleared.Date, cleared.ShiftLabel, cleared.IsOnCall, isSkeleton: cleared.IsSkeleton);
                     }
+                    return;
                 }
                 else
                 {
@@ -3363,13 +3413,20 @@ public static class ExactNightQuotaGuard
                 solution.RemoveAssignment(user.UserId, nightShift.ShiftId, fromDate, force: true);
                 solution.AddAssignment(user.UserId, nightShift.ShiftId, toDate, ShiftLabel.Night, false, isSkeleton: userWasSkeleton);
 
+                var breaksRespSingle = (ShiftResponsibilityRules.IsApplicable(constraints)
+                        && ShiftResponsibilityRules.GetViolations(solution, constraints).Count > respViolationsBefore)
+                    || AdjacentShiftRestGuard.GetViolations(solution, constraints).Count > adjBefore
+                    || MaxConsecutiveWorkdayRules.GetViolations(solution, constraints).Count > consecBefore
+                    || CoupledShiftRuleGuard.GetViolations(solution, constraints).Count > coupledBefore;
                 if (!IsSlotManagerMixSatisfied(solution, constraints, nightShift, fromDate) ||
                     !IsSlotManagerMixSatisfied(solution, constraints, nightShift, toDate) ||
-                    ShiftCoverageGuard.HasAnyOverCapacity(solution, constraints))
+                    ShiftCoverageGuard.HasAnyOverCapacity(solution, constraints) ||
+                    breaksRespSingle)
                 {
                     solution.UnlockSkeletonAssignment(user.UserId, nightShift.ShiftId, toDate);
                     solution.RemoveAssignment(user.UserId, nightShift.ShiftId, toDate, force: true);
                     solution.AddAssignment(user.UserId, nightShift.ShiftId, fromDate, ShiftLabel.Night, false, isSkeleton: userWasSkeleton);
+                    return;
                 }
             }
         }
@@ -3764,7 +3821,7 @@ public static class ExactNightQuotaGuard
         var totalRegular = solution.GetShiftAssignments(nightShift.ShiftId, date)
             .Count(a => !a.IsOnCall);
         var totalCapacity = nightShift.SpecialtyRequirements
-            .Sum(r => r.ForDay(isHoliday).RequiredTotalCount);
+            .Sum(r => r.ForDate(date, isHoliday).RequiredTotalCount);
         if (totalCapacity <= 0 || totalRegular >= totalCapacity)
         {
             return false;
@@ -3777,7 +3834,7 @@ public static class ExactNightQuotaGuard
             return true;
         }
 
-        var day = specialtyReq.ForDay(isHoliday);
+        var day = specialtyReq.ForDate(date, isHoliday);
         if (day.RequiredTotalCount <= 0)
         {
             return false;

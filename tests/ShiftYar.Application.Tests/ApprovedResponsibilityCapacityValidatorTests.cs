@@ -758,5 +758,116 @@ public class ApprovedResponsibilityCapacityValidatorTests
         Assert.Null(ApprovedResponsibilityCapacityValidator.ValidateDailyLeaveCapacity(
             shifts, date, false, false, users[7], allResps, new List<ShiftRequest>(), users, maxShiftsPerDay: 2, pendingRequest: onReq));
     }
+
+    [Fact]
+    public void ResolveResponsibilityDemands_NonFridayHoliday_GeneralZeroCapsStaleNullResponsibilityRequirementToZero()
+    {
+        var respCirc = new DepartmentResponsibility { Id = 36, Title = "سیرکولر", IsDefault = true };
+        var morningShift = new Shift
+        {
+            Id = 7,
+            Label = ShiftLabel.Morning,
+            RequiredSpecialties = new List<ShiftRequiredSpecialty>
+            {
+                new()
+                {
+                    SpecialtyId = 3,
+                    DepartmentResponsibilityId = null,
+                    RequiredTottalCount = 6,
+                    HolidayRequiredTottalCount = 3,
+                    NonFridayHolidayRequiredTottalCount = 0
+                },
+                new()
+                {
+                    SpecialtyId = 3,
+                    DepartmentResponsibilityId = 36,
+                    DepartmentResponsibility = respCirc,
+                    RequiredTottalCount = 1,
+                    HolidayRequiredTottalCount = 3,
+                    NonFridayHolidayRequiredTottalCount = null
+                }
+            },
+            RequiredResponsibilities = new List<ShiftRequiredResponsibility>
+            {
+                new()
+                {
+                    DepartmentResponsibilityId = 36,
+                    DepartmentResponsibility = respCirc,
+                    RequiredTotalCount = 1,
+                    HolidayRequiredTotalCount = 3,
+                    NonFridayHolidayRequiredTotalCount = null
+                }
+            }
+        };
+
+        var nonFridayDemands = ApprovedResponsibilityCapacityValidator.ResolveResponsibilityDemands(
+            morningShift, DayStaffingType.NonFridayHoliday);
+        var fridayDemands = ApprovedResponsibilityCapacityValidator.ResolveResponsibilityDemands(
+            morningShift, DayStaffingType.FridayHoliday);
+
+        var nonFridayCirc = Assert.Single(nonFridayDemands, d => d.DepartmentResponsibilityId == 36);
+        Assert.Equal(0, nonFridayCirc.RequiredTotalCount);
+        Assert.Equal(0, nonFridayCirc.RequiredMaleCount);
+        Assert.Equal(0, nonFridayCirc.RequiredFemaleCount);
+
+        var fridayCirc = Assert.Single(fridayDemands, d => d.DepartmentResponsibilityId == 36);
+        Assert.Equal(3, fridayCirc.RequiredTotalCount);
+    }
+
+    [Fact]
+    public void CapacityCalculators_WhenRequirementsConfiguredWithZeroHolidayCapacity_DoNotSynthesizePositiveCapacity()
+    {
+        var start = new DateTime(2026, 12, 22);
+        var monthDates = Enumerable.Range(0, 5).Select(i => start.AddDays(i)).ToList();
+        var holidayDates = new HashSet<DateTime>
+        {
+            new(2026, 12, 23), // تعطیل غیرجمعه
+            new(2026, 12, 25)  // جمعه
+        };
+
+        var shifts = new List<Shift>
+        {
+            new()
+            {
+                Id = 7,
+                Label = ShiftLabel.Morning,
+                RequiredSpecialties = new List<ShiftRequiredSpecialty>
+                {
+                    new()
+                    {
+                        SpecialtyId = 3,
+                        DepartmentResponsibilityId = null,
+                        RequiredTottalCount = 6,
+                        HolidayRequiredTottalCount = 0,
+                        NonFridayHolidayRequiredTottalCount = 0
+                    }
+                }
+            },
+            new()
+            {
+                Id = 9,
+                Label = ShiftLabel.Night,
+                RequiredSpecialties = new List<ShiftRequiredSpecialty>
+                {
+                    new()
+                    {
+                        SpecialtyId = 3,
+                        DepartmentResponsibilityId = null,
+                        RequiredTottalCount = 1,
+                        HolidayRequiredTottalCount = 0,
+                        NonFridayHolidayRequiredTottalCount = 0
+                    }
+                }
+            }
+        };
+
+        var nightCap = DepartmentNightQuotaCapacityCalculator.Calculate(shifts, monthDates, holidayDates);
+        var morningCap = DepartmentDayShiftQuotaCapacityCalculator.Calculate(ShiftLabel.Morning, shifts, monthDates, holidayDates);
+
+        Assert.Equal(3, nightCap.TotalNightSlots);
+        Assert.Equal(0, nightCap.HeadcountPerHolidayNight);
+        Assert.Equal(18, morningCap.TotalShiftSlots);
+        Assert.Equal(0, morningCap.HolidayShiftSlots);
+    }
 }
 

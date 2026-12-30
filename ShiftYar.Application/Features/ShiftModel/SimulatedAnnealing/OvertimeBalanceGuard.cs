@@ -2085,9 +2085,23 @@ public static class OvertimeBalanceGuard
         int shiftId,
         DateTime date,
         int donorUserId,
-        int receiverUserId) =>
-        WouldPreserveManagerMix(solution, constraints, shiftId, date, donorUserId, receiverUserId)
-        && ShiftResponsibilityRules.WouldPreserveResponsibilities(solution, constraints, shiftId, date, donorUserId, receiverUserId);
+        int receiverUserId)
+    {
+        if (donorUserId > 0)
+        {
+            var donor = constraints.UserConstraints.FirstOrDefault(u => u.UserId == donorUserId);
+            var shiftReq = constraints.ShiftRequirements.FirstOrDefault(s => s.ShiftId == shiftId);
+            if (donor != null &&
+                shiftReq != null &&
+                ShiftCoverageGuard.IsCoupledShiftOnDate(solution, donor, date, shiftReq.ShiftLabel))
+            {
+                return false;
+            }
+        }
+
+        return WouldPreserveManagerMix(solution, constraints, shiftId, date, donorUserId, receiverUserId)
+            && ShiftResponsibilityRules.WouldPreserveResponsibilities(solution, constraints, shiftId, date, donorUserId, receiverUserId);
+    }
 
     public static bool WouldPreserveManagerMix(
         ShiftSolution solution,

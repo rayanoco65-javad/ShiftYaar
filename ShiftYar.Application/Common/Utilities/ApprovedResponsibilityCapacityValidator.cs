@@ -117,6 +117,9 @@ public static class ApprovedResponsibilityCapacityValidator
                         _ => rs.RequiredFemaleCount ?? 0
                     };
 
+                    (male, female, total) = CapResponsibilityCountsByGeneralSpecialty(
+                        shift, rs.SpecialtyId, dayType, male, female, total);
+
                     demands.Add(new ResponsibilityDemand
                     {
                         DepartmentResponsibilityId = rs.DepartmentResponsibilityId.Value,
@@ -159,6 +162,9 @@ public static class ApprovedResponsibilityCapacityValidator
                         _ => rr.RequiredFemaleCount ?? 0
                     };
 
+                    (male, female, total) = CapResponsibilityCountsByGeneralSpecialty(
+                        shift, rr.DepartmentResponsibility?.SpecialtyId, dayType, male, female, total);
+
                     demands.Add(new ResponsibilityDemand
                     {
                         DepartmentResponsibilityId = rr.DepartmentResponsibilityId.Value,
@@ -175,6 +181,47 @@ public static class ApprovedResponsibilityCapacityValidator
         }
 
         return demands;
+    }
+
+    /// <summary>
+    /// اگر برای شیفت، نیازمندی عمومی تخصص (بدون شناسه نقش) تعریف شده باشد، ظرفیت هیچ مسئولیتی در آن نوع روز
+    /// نمی‌تواند از سقف کل تخصص عمومی شیفت در همان نوع روز بیشتر باشد (مثلاً اگر روز تعطیل غیرجمعه ۰ شود، مسئولیت نیز ۰ می‌شود).
+    /// </summary>
+    public static (int Male, int Female, int Total) CapResponsibilityCountsByGeneralSpecialty(
+        Shift shift,
+        int? specialtyId,
+        DayStaffingType dayType,
+        int male,
+        int female,
+        int total)
+    {
+        var generalReqs = shift.RequiredSpecialties?
+            .Where(rs => !rs.DepartmentResponsibilityId.HasValue)
+            .ToList();
+        if (generalReqs == null || generalReqs.Count == 0)
+        {
+            return (male, female, total);
+        }
+
+        var matchingGeneral = specialtyId.HasValue && specialtyId.Value > 0 && generalReqs.Any(g => g.SpecialtyId == specialtyId.Value)
+            ? generalReqs.Where(g => g.SpecialtyId == specialtyId.Value).ToList()
+            : generalReqs;
+
+        var generalCap = matchingGeneral.Sum(g => ApprovedOnShiftCapacityValidator.GetEffectiveRequiredTotalCount(g, dayType));
+        if (generalCap <= 0)
+        {
+            return (0, 0, 0);
+        }
+
+        if (total <= generalCap && male + female <= generalCap)
+        {
+            return (male, female, total);
+        }
+
+        var cappedTotal = Math.Min(total, generalCap);
+        var cappedMale = Math.Min(male, cappedTotal);
+        var cappedFemale = Math.Min(female, Math.Max(0, cappedTotal - cappedMale));
+        return (cappedMale, cappedFemale, cappedTotal);
     }
 
     /// <summary>

@@ -361,7 +361,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     }
 
                     var nextMorningVars = GetLabelVarsForDay(variables, userIndex, dateIndex + 1, ShiftLabel.Morning);
-                    if (nextMorningVars.Count > 0 && !requiredSlots.Contains((dateIndex + 1, ShiftLabel.Morning)))
+                    if (nextMorningVars.Count > 0 &&
+                        !(requiredSlots.Contains((dateIndex, ShiftLabel.Night)) &&
+                          requiredSlots.Contains((dateIndex + 1, ShiftLabel.Morning))))
                     {
                         model.Add(LinearExpr.Sum(nightVars) + LinearExpr.Sum(nextMorningVars) <= 1);
                     }
@@ -369,7 +371,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     if (!allowEvening)
                     {
                         var nextEveningVars = GetLabelVarsForDay(variables, userIndex, dateIndex + 1, ShiftLabel.Evening);
-                        if (nextEveningVars.Count > 0 && !requiredSlots.Contains((dateIndex + 1, ShiftLabel.Evening)))
+                        if (nextEveningVars.Count > 0 &&
+                            !(requiredSlots.Contains((dateIndex, ShiftLabel.Night)) &&
+                              requiredSlots.Contains((dateIndex + 1, ShiftLabel.Evening))))
                         {
                             model.Add(LinearExpr.Sum(nightVars) + LinearExpr.Sum(nextEveningVars) <= 1);
                         }
@@ -378,7 +382,9 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                     if (!allowNight)
                     {
                         var nextNightVars = GetLabelVarsForDay(variables, userIndex, dateIndex + 1, ShiftLabel.Night);
-                        if (nextNightVars.Count > 0 && !requiredSlots.Contains((dateIndex + 1, ShiftLabel.Night)))
+                        if (nextNightVars.Count > 0 &&
+                            !(requiredSlots.Contains((dateIndex, ShiftLabel.Night)) &&
+                              requiredSlots.Contains((dateIndex + 1, ShiftLabel.Night))))
                         {
                             model.Add(LinearExpr.Sum(nightVars) + LinearExpr.Sum(nextNightVars) <= 1);
                         }
@@ -503,18 +509,62 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
             return result;
         }
 
+        private SimulatedAnnealing.Models.UserConstraint CreateProxyUser(OrToolsUserConstraint user)
+        {
+            return new SimulatedAnnealing.Models.UserConstraint
+            {
+                UserId = user.UserId,
+                ShiftType = user.ShiftType,
+                ShiftSubType = user.ShiftSubType,
+                TwoShiftRotationPattern = user.TwoShiftRotationPattern,
+                AllowedShiftPermissions = user.AllowedShiftPermissions ??
+                    Application.Common.Utilities.ShiftEligibilityResolver.ResolvePermissions(
+                        null, user.ShiftType, user.ShiftSubType, user.TwoShiftRotationPattern),
+                IsWeeklyAlternatingActive = user.IsWeeklyAlternatingActive,
+                FirstWeekShiftLabel = user.FirstWeekShiftLabel,
+                MorningRequiresEvening = user.MorningRequiresEvening,
+                MorningRequiresNight = user.MorningRequiresNight,
+                EveningRequiresMorning = user.EveningRequiresMorning,
+                NightRequiresMorning = user.NightRequiresMorning,
+                UnavailableDates = user.UnavailableDateIndices
+                    .Select(idx => _constraints.StartDate.Date.AddDays(idx))
+                    .ToList(),
+                UnavailableShiftSlots = user.UnavailableShiftSlots
+                    .Select(s => new SimulatedAnnealing.Models.ShiftSlotConstraint
+                    {
+                        Date = _constraints.StartDate.Date.AddDays(s.DateIndex),
+                        ShiftLabel = s.Label
+                    })
+                    .ToList(),
+                RequiredShiftSlots = user.RequiredShiftSlots
+                    .Select(s => new SimulatedAnnealing.Models.ShiftSlotConstraint
+                    {
+                        Date = _constraints.StartDate.Date.AddDays(s.DateIndex),
+                        ShiftLabel = s.Label
+                    })
+                    .ToList(),
+                WeeklyDayPatternRules = user.WeeklyDayPatternRules.ToList(),
+                NightAllowedWeekdaysRules = user.NightAllowedWeekdaysRules.ToList(),
+                OddEvenWeekdayPatternRules = user.OddEvenWeekdayPatternRules.ToList()
+            };
+        }
+
         /// <summary>
-        /// محدودیت: سقف شیفت روزانه (پیش‌فرض ۲ = صبح+عصر)
+        /// محدودیت: سقف شیفت روزانه و مجوزهای ترکیب هم‌روز (صبح+عصر / صبح+شب)
         /// </summary>
         private void AddDailyAssignmentConstraints(CpModel model, Dictionary<string, IntVar> variables) // محدودیت سقف روزانه برای هر کاربر
         {
             for (int userIndex = 0; userIndex < _constraints.NumUsers; userIndex++)
             {
+                var user = _constraints.UserConstraints[userIndex];
+                var proxyUser = CreateProxyUser(user);
+
                 for (int dateIndex = 0; dateIndex < _constraints.NumDays; dateIndex++)
                 {
                     var dailyAssignments = new List<IntVar>();
-                    var nightAssignments = new List<IntVar>();
+                    var morningAssignments = new List<IntVar>();
                     var eveningAssignments = new List<IntVar>();
+                    var nightAssignments = new List<IntVar>();
 
                     for (int shiftIndex = 0; shiftIndex < _constraints.NumShifts; shiftIndex++)
                     {
@@ -524,46 +574,114 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
                             continue;
                         }
 
-                        dailyAssignments.Add(variables[key]);
+                        var assignVar = variables[key];
+                        dailyAssignments.Add(assignVar);
                         var label = _constraints.ShiftRequirements[shiftIndex].ShiftLabel;
-                        if (label == Domain.Enums.ShiftModel.ShiftEnums.ShiftLabel.Night)
+                        if (label == Domain.Enums.ShiftModel.ShiftEnums.ShiftLabel.Morning)
                         {
-                            nightAssignments.Add(variables[key]);
+                            morningAssignments.Add(assignVar);
                         }
                         else if (label == Domain.Enums.ShiftModel.ShiftEnums.ShiftLabel.Evening)
                         {
-                            eveningAssignments.Add(variables[key]);
+                            eveningAssignments.Add(assignVar);
                         }
+                        else if (label == Domain.Enums.ShiftModel.ShiftEnums.ShiftLabel.Night)
+                        {
+                            nightAssignments.Add(assignVar);
+                        }
+                    }
+
+                    var date = _constraints.StartDate.Date.AddDays(dateIndex);
+                    var requiredToday = user.RequiredShiftSlots.Count(s => s.DateIndex == dateIndex);
+                    var hasCoupled = user.MorningRequiresEvening || user.MorningRequiresNight ||
+                                     user.EveningRequiresMorning || user.NightRequiresMorning ||
+                                     Application.Common.Utilities.UserWeeklyPatternRules.HasDateCoupledRule(proxyUser, date);
+                    var maxPerDay = _constraints.HardRules.EnforceMaxShiftsPerDay
+                        ? Math.Max(1, _constraints.GlobalConstraints.MaxShiftsPerDay)
+                        : 2;
+                    var effectiveMax = Math.Max(maxPerDay, requiredToday);
+                    if (hasCoupled && effectiveMax < 2)
+                    {
+                        effectiveMax = 2;
                     }
 
                     if (dailyAssignments.Count > 0)
                     {
-                        var user = _constraints.UserConstraints[userIndex];
-                        var date = _constraints.StartDate.Date.AddDays(dateIndex);
-                        var proxyUser = new SimulatedAnnealing.Models.UserConstraint
-                        {
-                            WeeklyDayPatternRules = user.WeeklyDayPatternRules.ToList(),
-                            OddEvenWeekdayPatternRules = user.OddEvenWeekdayPatternRules.ToList()
-                        };
-                        var hasCoupled = user.MorningRequiresEvening || user.MorningRequiresNight ||
-                                         user.EveningRequiresMorning || user.NightRequiresMorning ||
-                                         Application.Common.Utilities.UserWeeklyPatternRules.HasDateCoupledRule(proxyUser, date);
-                        var requiredToday = user.RequiredShiftSlots.Count(s => s.DateIndex == dateIndex);
-                        var effectiveMax = Math.Max(_constraints.GlobalConstraints.MaxShiftsPerDay, requiredToday);
-                        if (hasCoupled && effectiveMax < 2)
-                        {
-                            effectiveMax = 2;
-                        }
                         model.Add(LinearExpr.Sum(dailyAssignments) <= effectiveMax);
                     }
 
-                    // عصر+شب همان روز ممنوع؛ صبح+شب مجاز است
-                    foreach (var nightVar in nightAssignments)
+                    var morningRequired = user.RequiredShiftSlots.Any(s => s.DateIndex == dateIndex && s.Label == ShiftLabel.Morning);
+                    var eveningRequired = user.RequiredShiftSlots.Any(s => s.DateIndex == dateIndex && s.Label == ShiftLabel.Evening);
+                    var nightRequired = user.RequiredShiftSlots.Any(s => s.DateIndex == dateIndex && s.Label == ShiftLabel.Night);
+
+                    var maxForMorEve = proxyUser.CanBypassMaxShiftsPerDay(new[] { ShiftLabel.Morning, ShiftLabel.Evening }, date)
+                        ? Math.Max(effectiveMax, 2)
+                        : effectiveMax;
+                    var allowMorningEvening = (morningRequired && eveningRequired) ||
+                        Application.Common.Utilities.ShiftEligibilityResolver.IsAssignmentAllowed(
+                            proxyUser,
+                            new[] { ShiftLabel.Morning },
+                            ShiftLabel.Evening,
+                            maxForMorEve,
+                            _constraints.HardRules.ForbidDuplicateDailyAssignments,
+                            date,
+                            _constraints.StartDate);
+
+                    var maxForMorNight = proxyUser.CanBypassMaxShiftsPerDay(new[] { ShiftLabel.Morning, ShiftLabel.Night }, date)
+                        ? Math.Max(effectiveMax, 2)
+                        : effectiveMax;
+                    var allowMorningNight = (morningRequired && nightRequired) ||
+                        Application.Common.Utilities.ShiftEligibilityResolver.IsAssignmentAllowed(
+                            proxyUser,
+                            new[] { ShiftLabel.Morning },
+                            ShiftLabel.Night,
+                            maxForMorNight,
+                            _constraints.HardRules.ForbidDuplicateDailyAssignments,
+                            date,
+                            _constraints.StartDate);
+
+                    if (!allowMorningEvening)
                     {
-                        foreach (var eveningVar in eveningAssignments)
+                        foreach (var morningVar in morningAssignments)
                         {
-                            model.Add(nightVar + eveningVar <= 1);
+                            foreach (var eveningVar in eveningAssignments)
+                            {
+                                model.Add(morningVar + eveningVar <= 1);
+                            }
                         }
+                    }
+
+                    if (!allowMorningNight)
+                    {
+                        foreach (var morningVar in morningAssignments)
+                        {
+                            foreach (var nightVar in nightAssignments)
+                            {
+                                model.Add(morningVar + nightVar <= 1);
+                            }
+                        }
+                    }
+
+                    // عصر+شب همان روز ممنوع (مگر هر دو صراحتاً درخواست تأییدشده باشند)
+                    if (!(eveningRequired && nightRequired))
+                    {
+                        foreach (var nightVar in nightAssignments)
+                        {
+                            foreach (var eveningVar in eveningAssignments)
+                            {
+                                model.Add(nightVar + eveningVar <= 1);
+                            }
+                        }
+                    }
+
+                    if (_constraints.HardRules.ForbidDuplicateDailyAssignments)
+                    {
+                        if (morningAssignments.Count > 1)
+                            model.Add(LinearExpr.Sum(morningAssignments) <= 1);
+                        if (eveningAssignments.Count > 1)
+                            model.Add(LinearExpr.Sum(eveningAssignments) <= 1);
+                        if (nightAssignments.Count > 1)
+                            model.Add(LinearExpr.Sum(nightAssignments) <= 1);
                     }
                 }
             }
@@ -1168,20 +1286,20 @@ namespace ShiftYar.Application.Features.ShiftModel.OrTools
 
                         var shortTotal = model.NewIntVar(0, dayCounts.RequiredTotalCount, $"resp_short_tot_{shiftIndex}_{dateIndex}_{req.DepartmentResponsibilityId}");
                         model.Add((totalTerms.Count > 0 ? LinearExpr.Sum(totalTerms) : LinearExpr.Constant(0)) + shortTotal >= dayCounts.RequiredTotalCount);
-                        objectiveTerms.Add(LinearExpr.Term(shortTotal, -50000));
+                        objectiveTerms.Add(LinearExpr.Term(shortTotal, -500000));
 
                         if (dayCounts.RequiredMaleCount > 0)
                         {
                             var shortMale = model.NewIntVar(0, dayCounts.RequiredMaleCount, $"resp_short_m_{shiftIndex}_{dateIndex}_{req.DepartmentResponsibilityId}");
                             model.Add((maleTerms.Count > 0 ? LinearExpr.Sum(maleTerms) : LinearExpr.Constant(0)) + shortMale >= dayCounts.RequiredMaleCount);
-                            objectiveTerms.Add(LinearExpr.Term(shortMale, -40000));
+                            objectiveTerms.Add(LinearExpr.Term(shortMale, -400000));
                         }
 
                         if (dayCounts.RequiredFemaleCount > 0)
                         {
                             var shortFemale = model.NewIntVar(0, dayCounts.RequiredFemaleCount, $"resp_short_f_{shiftIndex}_{dateIndex}_{req.DepartmentResponsibilityId}");
                             model.Add((femaleTerms.Count > 0 ? LinearExpr.Sum(femaleTerms) : LinearExpr.Constant(0)) + shortFemale >= dayCounts.RequiredFemaleCount);
-                            objectiveTerms.Add(LinearExpr.Term(shortFemale, -40000));
+                            objectiveTerms.Add(LinearExpr.Term(shortFemale, -400000));
                         }
                     }
                 }

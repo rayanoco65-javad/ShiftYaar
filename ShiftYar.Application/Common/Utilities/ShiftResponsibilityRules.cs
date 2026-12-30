@@ -38,7 +38,7 @@ namespace ShiftYar.Application.Common.Utilities
 
                     foreach (var req in shiftReq.ResponsibilityRequirements.Where(r => r.IsOptional))
                     {
-                        var dayCounts = req.ForDay(isHoliday);
+                        var dayCounts = req.ForDate(date, isHoliday);
                         if (dayCounts.RequiredTotalCount <= 0) continue;
 
                         var eligibleUsers = constraints.UserConstraints
@@ -709,6 +709,7 @@ namespace ShiftYar.Application.Common.Utilities
                                     if (ApprovedRequestGuard.IsApprovedRequiredSlot(u, date, a.ShiftLabel, a.ShiftId)) return false;
                                     if (u.RequiredPresenceDates.Any(d => d.Date == date.Date)) return false;
                                     if (a.IsSkeleton || solution.IsLockedSkeleton(a.UserId, a.ShiftId, date)) return false;
+                                    if (ShiftCoverageGuard.IsCoupledShiftOnDate(solution, u, date, a.ShiftLabel)) return false;
                                     return true;
                                 })
                                 .OrderByDescending(a => a.ResponsibilityId == defaultId ? 1 : 0)
@@ -721,8 +722,19 @@ namespace ShiftYar.Application.Common.Utilities
                             // استراتژی ۱: جایگزینی با پرسنل آزاد و واجد شرایط در این روز
                             foreach (var cand in candidates)
                             {
+                                if (shiftReq.ShiftLabel == ShiftLabel.Night &&
+                                    !NightQuotaEligibility.CanAssignInCoverageFill(solution, constraints, cand, date))
+                                {
+                                    continue;
+                                }
+
                                 foreach (var rep in replaceable)
                                 {
+                                    var uRepStrat1 = constraints.UserConstraints.FirstOrDefault(x => x.UserId == rep.UserId);
+                                    if (uRepStrat1 != null && !CanRemoveLabelWithoutViolatingQuota(solution, constraints, uRepStrat1, shiftReq.ShiftLabel, date))
+                                    {
+                                        continue;
+                                    }
                                     if (solution.HasAssignment(cand.UserId, shiftReq.ShiftId, date)) continue;
                                     if (!solution.RemoveAssignment(rep.UserId, shiftReq.ShiftId, date)) continue;
                                     solution.AddAssignment(cand.UserId, shiftReq.ShiftId, date, shiftReq.ShiftLabel);
@@ -736,6 +748,7 @@ namespace ShiftYar.Application.Common.Utilities
                                     else if (AdjacentShiftRestGuard.GetViolations(solution, constraints).Count > 0 ||
                                              ShiftEligibilityGuard.GetViolations(solution, constraints).Count > 0 ||
                                              DailyDuplicateAssignmentGuard.GetViolations(solution, constraints).Count > 0 ||
+                                             CoupledShiftRuleGuard.GetViolations(solution, constraints).Count > 0 ||
                                              ApprovedRequestGuard.GetUnmetViolations(solution, constraints).Count > 0)
                                     {
                                         isSafe = false;
@@ -815,6 +828,7 @@ namespace ShiftYar.Application.Common.Utilities
                                             if (ApprovedRequestGuard.IsApprovedRequiredSlot(u, date, a.ShiftLabel, a.ShiftId)) return false;
                                             if (u.RequiredPresenceDates.Any(d => d.Date == date.Date)) return false;
                                             if (a.IsSkeleton || solution.IsLockedSkeleton(a.UserId, a.ShiftId, date)) return false;
+                                            if (ShiftCoverageGuard.IsCoupledShiftOnDate(solution, u, date, a.ShiftLabel)) return false;
                                             // کاربر شیفت دیگر می‌تواند نقش مورد نیاز یا هر نقش غیرپیش‌فرض این شیفت را تأمین کند
                                             return u.CanPerformResponsibility(req.DepartmentResponsibilityId, req.IsDefault) ||
                                                    shiftReq.ResponsibilityRequirements.Any(rr => !rr.IsDefault && u.CanPerformResponsibility(rr.DepartmentResponsibilityId, false));
@@ -840,6 +854,15 @@ namespace ShiftYar.Application.Common.Utilities
                                             if (uRep.UnavailableDates.Any(d => d.Date == date.Date)) continue;
                                             if (uRep.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == otherShiftReq.ShiftLabel)) continue;
 
+                                            if (!WouldPreserveQuotasOnInterShiftSwap(
+                                                    solution, constraints,
+                                                    uOther, otherShiftReq.ShiftLabel,
+                                                    uRep, shiftReq.ShiftLabel,
+                                                    date))
+                                            {
+                                                continue;
+                                            }
+
                                             // تعویض آزمایشی با اطمینان از حذف موفق هر دو اسلات
                                             if (!solution.RemoveAssignment(rep.UserId, shiftReq.ShiftId, date)) continue;
                                             if (!solution.RemoveAssignment(otherAssignee.UserId, otherShiftReq.ShiftId, date))
@@ -856,6 +879,7 @@ namespace ShiftYar.Application.Common.Utilities
                                             if (AdjacentShiftRestGuard.GetViolations(solution, constraints).Count > 0 ||
                                                 ShiftEligibilityGuard.GetViolations(solution, constraints).Count > 0 ||
                                                 DailyDuplicateAssignmentGuard.GetViolations(solution, constraints).Count > 0 ||
+                                                CoupledShiftRuleGuard.GetViolations(solution, constraints).Count > 0 ||
                                                 MaxConsecutiveWorkdayRules.GetViolations(solution, constraints).Count > 0 ||
                                                 (ShiftManagerRules.IsApplicable(constraints) && ShiftManagerMixGuard.GetViolations(solution, constraints).Count > 0) ||
                                                 ApprovedRequestGuard.GetUnmetViolations(solution, constraints).Count > 0)
@@ -948,6 +972,103 @@ namespace ShiftYar.Application.Common.Utilities
                 if (!deficitsFound) break;
             }
             AssignResponsibilitiesToAllSlots(solution, constraints);
+        }
+
+        private static bool WouldPreserveQuotasOnInterShiftSwap(
+            ShiftSolution solution,
+            ShiftConstraints constraints,
+            UserConstraint userLeavingOtherShift,
+            ShiftLabel otherShiftLabel,
+            UserConstraint userLeavingTargetShift,
+            ShiftLabel targetShiftLabel,
+            DateTime date)
+        {
+            if (!CanRemoveLabelWithoutViolatingQuota(solution, constraints, userLeavingOtherShift, otherShiftLabel, date))
+            {
+                return false;
+            }
+
+            if (!CanRemoveLabelWithoutViolatingQuota(solution, constraints, userLeavingTargetShift, targetShiftLabel, date))
+            {
+                return false;
+            }
+
+            if (otherShiftLabel == ShiftLabel.Night &&
+                !NightQuotaEligibility.CanAssignInCoverageFill(solution, constraints, userLeavingTargetShift, date))
+            {
+                return false;
+            }
+
+            if (targetShiftLabel == ShiftLabel.Night &&
+                !NightQuotaEligibility.CanAssignInCoverageFill(solution, constraints, userLeavingOtherShift, date))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool CanRemoveLabelWithoutViolatingQuota(
+            ShiftSolution solution,
+            ShiftConstraints constraints,
+            UserConstraint user,
+            ShiftLabel label,
+            DateTime date)
+        {
+            if (label == ShiftLabel.Night)
+            {
+                if (user.ExactNightShiftCount.HasValue &&
+                    NightQuotaEligibility.CountNights(solution, user.UserId) <= user.ExactNightShiftCount.Value)
+                {
+                    return false;
+                }
+
+                if (user.ExactHolidayWeekendNightShiftCount.HasValue &&
+                    constraints.IsHolidayWeekendNight(date) &&
+                    NightQuotaEligibility.CountHolidayWeekendNights(solution, constraints, user.UserId) <= user.ExactHolidayWeekendNightShiftCount.Value)
+                {
+                    return false;
+                }
+
+                if (user.ExactHolidayShiftCount.HasValue &&
+                    (constraints.IsHolidayWeekendNight(date) || constraints.IsHoliday(date)) &&
+                    HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, user.UserId) <= user.ExactHolidayShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+            else if (label == ShiftLabel.Morning)
+            {
+                if (user.ExactMorningShiftCount.HasValue &&
+                    DayShiftQuotaEligibility.CountLabel(solution, user.UserId, ShiftLabel.Morning) <= user.ExactMorningShiftCount.Value)
+                {
+                    return false;
+                }
+
+                if (user.ExactHolidayMorningShiftCount.HasValue &&
+                    constraints.IsHoliday(date) &&
+                    DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, ShiftLabel.Morning) <= user.ExactHolidayMorningShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+            else if (label == ShiftLabel.Evening)
+            {
+                if (user.ExactEveningShiftCount.HasValue &&
+                    DayShiftQuotaEligibility.CountLabel(solution, user.UserId, ShiftLabel.Evening) <= user.ExactEveningShiftCount.Value)
+                {
+                    return false;
+                }
+
+                if (user.ExactHolidayEveningShiftCount.HasValue &&
+                    constraints.IsHoliday(date) &&
+                    DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, ShiftLabel.Evening) <= user.ExactHolidayEveningShiftCount.Value)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
     }
 }

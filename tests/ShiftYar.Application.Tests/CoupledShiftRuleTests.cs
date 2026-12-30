@@ -428,4 +428,63 @@ public class CoupledShiftRuleTests
         Assert.True(eveningUser.AllowedShiftPermissions.HasFlag(UserShiftPermission.MorningEveningSameDay));
         Assert.False(eveningUser.AllowedShiftPermissions.HasFlag(UserShiftPermission.MorningNightSameDay));
     }
+
+    [Fact]
+    public void CoupledShiftRuleGuard_WhenPartnerShiftHasZeroCapacityOnNonFridayHoliday_RemovesTriggerInsteadOfOverfilling()
+    {
+        var nonFridayHoliday = new DateTime(2026, 12, 23); // چهارشنبه تعطیل غیرجمعه
+        var user = new UserConstraint
+        {
+            UserId = 1,
+            UserName = "User1",
+            IsActive = true,
+            SpecialtyId = 3,
+            MorningRequiresEvening = true,
+            EveningRequiresMorning = true,
+            AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.MorningEveningSameDay
+        };
+        var constraints = new ShiftConstraints
+        {
+            StartDate = nonFridayHoliday,
+            EndDate = nonFridayHoliday,
+            HolidayDates = new HashSet<DateTime> { nonFridayHoliday },
+            HardRules = new HardRuleSet
+            {
+                EnforceMaxShiftsPerDay = true,
+                ForbidDuplicateDailyAssignments = true
+            },
+            GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 2 },
+            ShiftRequirements = new List<ShiftRequirement>
+            {
+                new()
+                {
+                    ShiftId = 101,
+                    ShiftLabel = ShiftLabel.Morning,
+                    SpecialtyRequirements = new List<SpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 3, RequiredTotalCount = 6, HolidayRequiredTotalCount = 3, NonFridayHolidayRequiredTotalCount = 1 }
+                    }
+                },
+                new()
+                {
+                    ShiftId = 102,
+                    ShiftLabel = ShiftLabel.Evening,
+                    SpecialtyRequirements = new List<SpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 3, RequiredTotalCount = 6, HolidayRequiredTotalCount = 0, NonFridayHolidayRequiredTotalCount = 0 }
+                    }
+                }
+            },
+            UserConstraints = new List<UserConstraint> { user }
+        };
+
+        var solution = new ShiftSolution();
+        solution.AddAssignment(1, 101, nonFridayHoliday, ShiftLabel.Morning);
+
+        CoupledShiftRuleGuard.Enforce(solution, constraints);
+
+        Assert.Empty(solution.GetShiftAssignments(102, nonFridayHoliday));
+        Assert.Empty(solution.GetUserAssignments(1, nonFridayHoliday));
+        Assert.Empty(CoupledShiftRuleGuard.GetViolations(solution, constraints));
+    }
 }

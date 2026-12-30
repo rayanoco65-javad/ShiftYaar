@@ -1291,7 +1291,7 @@ public static class ProductivityHourFillGuard
         var totalRegular = solution.GetShiftAssignments(shiftReq.ShiftId, date)
             .Count(a => !a.IsOnCall && a.UserId > 0);
         var totalCapacity = shiftReq.SpecialtyRequirements
-            .Sum(r => r.ForDay(isHoliday).RequiredTotalCount);
+            .Sum(r => r.ForDate(date, isHoliday).RequiredTotalCount);
         if (totalCapacity <= 0 || totalRegular >= totalCapacity)
         {
             return false;
@@ -1310,7 +1310,7 @@ public static class ProductivityHourFillGuard
             return true;
         }
 
-        var requiredTotalForSpecialty = targetSpecialtyReqs.Sum(r => r.ForDay(isHoliday).RequiredTotalCount);
+        var requiredTotalForSpecialty = targetSpecialtyReqs.Sum(r => r.ForDate(date, isHoliday).RequiredTotalCount);
         if (requiredTotalForSpecialty <= 0)
         {
             return false;

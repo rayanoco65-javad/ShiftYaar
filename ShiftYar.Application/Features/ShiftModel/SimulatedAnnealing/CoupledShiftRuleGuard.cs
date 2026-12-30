@@ -91,11 +91,27 @@ public static class CoupledShiftRuleGuard
                     }
 
                     var shiftReq = constraints.ShiftRequirements.FirstOrDefault(r => r.ShiftLabel == reqLabel);
-                    if (shiftReq != null)
+                    if (shiftReq == null || !HasPositiveCapacityForUser(constraints, shiftReq, date, user))
                     {
-                        solution.AddAssignment(user.UserId, shiftReq.ShiftId, date, reqLabel, isOnCall: false);
-                        currentLabels.Add(reqLabel);
+                        var triggerAssignments = group
+                            .Where(a => user.GetRequiredCoupledShift(a.ShiftLabel) == reqLabel ||
+                                        UserWeeklyPatternRules.GetRequiredCoupledLabelsOnDate(
+                                            user, new[] { a.ShiftLabel }, date, maxShiftsPerDay).Contains(reqLabel))
+                            .ToList();
+
+                        foreach (var trig in triggerAssignments)
+                        {
+                            if (!ApprovedRequestGuard.IsApprovedRequiredSlot(user, trig.Date, trig.ShiftLabel, trig.ShiftId))
+                            {
+                                solution.UnlockSkeletonAssignment(trig.UserId, trig.ShiftId, trig.Date);
+                                solution.RemoveAssignment(trig.UserId, trig.ShiftId, trig.Date, force: true);
+                            }
+                        }
+                        continue;
                     }
+
+                    solution.AddAssignment(user.UserId, shiftReq.ShiftId, date, reqLabel, isOnCall: false);
+                    currentLabels.Add(reqLabel);
                 }
             }
         }
@@ -159,6 +175,18 @@ public static class CoupledShiftRuleGuard
         }
 
         return violations;
+    }
+
+    private static bool HasPositiveCapacityForUser(
+        ShiftConstraints constraints,
+        ShiftRequirement shiftReq,
+        DateTime date,
+        UserConstraint user)
+    {
+        var isHoliday = constraints.IsHoliday(date);
+        return shiftReq.SpecialtyRequirements.Any(sr =>
+            (sr.SpecialtyId == user.SpecialtyId || shiftReq.SpecialtyRequirements.Count == 1) &&
+            sr.ForDate(date, isHoliday).RequiredTotalCount > 0);
     }
 
     private static string ToPersianShiftName(ShiftLabel label) => label switch

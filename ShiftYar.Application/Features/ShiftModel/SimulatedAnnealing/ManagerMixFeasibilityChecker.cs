@@ -161,7 +161,7 @@ public static class ManagerMixFeasibilityChecker
     private static bool SlotHasCoverageDemand(ShiftConstraints constraints, ShiftRequirement shiftReq, DateTime date)
     {
         var holiday = constraints.IsHoliday(date);
-        return shiftReq.SpecialtyRequirements.Any(s => s.ForDay(holiday).RequiredTotalCount > 0);
+        return shiftReq.SpecialtyRequirements.Any(s => s.ForDate(date, holiday).RequiredTotalCount > 0);
     }
 
     private static void SeedApprovedOnAssignments(ShiftSolution solution, ShiftConstraints constraints)
@@ -222,7 +222,7 @@ public static class ManagerMixFeasibilityChecker
         int minLevel1)
     {
         var specialtyId = shiftReq.SpecialtyRequirements
-            .OrderByDescending(s => s.ForDay(constraints.IsHoliday(date)).RequiredTotalCount)
+            .OrderByDescending(s => s.ForDate(date, constraints.IsHoliday(date)).RequiredTotalCount)
             .Select(s => s.SpecialtyId)
             .FirstOrDefault();
 

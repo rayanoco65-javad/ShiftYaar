@@ -79,15 +79,14 @@ public static class NightQuotaEligibility
         var totalExactQuotas = constraints.UserConstraints
             .Where(u => u.HasExactNightQuota)
             .Sum(u => u.ExactNightShiftCount ?? 0);
-        var totalNightDemand = constraints.ShiftRequirements
-            .Where(s => s.ShiftLabel == ShiftLabel.Night)
-            .Sum(s => s.SpecialtyRequirements.Sum(sr =>
-            {
-                var days = (constraints.EndDate.Date - constraints.StartDate.Date).Days + 1;
-                var holCount = constraints.HolidayDates.Count(h => h.Date >= constraints.StartDate.Date && h.Date <= constraints.EndDate.Date);
-                var regCount = days - holCount;
-                return sr.ForDay(false).RequiredTotalCount * regCount + sr.ForDay(true).RequiredTotalCount * holCount;
-            }));
+        var totalNightDemand = 0;
+        for (var d = constraints.StartDate.Date; d <= constraints.EndDate.Date; d = d.AddDays(1))
+        {
+            var dHoliday = constraints.IsHoliday(d);
+            totalNightDemand += constraints.ShiftRequirements
+                .Where(s => s.ShiftLabel == ShiftLabel.Night)
+                .Sum(s => s.SpecialtyRequirements.Sum(sr => sr.ForDate(d, dHoliday).RequiredTotalCount));
+        }
 
         if (totalNightDemand > 0 && totalExactQuotas > 0 && totalExactQuotas >= totalNightDemand)
         {

@@ -28,22 +28,18 @@ public static class DepartmentNightQuotaCapacityCalculator
         var headcountPerFridayHolidayNight = SumRequiredHeadcount(nightShifts, DayStaffingType.FridayHoliday);
         var headcountPerNonFridayHolidayNight = SumRequiredHeadcount(nightShifts, DayStaffingType.NonFridayHoliday);
 
-        if (headcountPerRegularNight <= 0 && headcountPerFridayHolidayNight <= 0 && headcountPerNonFridayHolidayNight <= 0)
+        var hasAnyConfiguredRequirement = nightShifts.Any(s =>
+            (s.RequiredSpecialties != null && s.RequiredSpecialties.Count > 0) ||
+            (s.RequiredResponsibilities != null && s.RequiredResponsibilities.Count > 0));
+
+        if (!hasAnyConfiguredRequirement &&
+            headcountPerRegularNight <= 0 &&
+            headcountPerFridayHolidayNight <= 0 &&
+            headcountPerNonFridayHolidayNight <= 0)
         {
             headcountPerRegularNight = 1;
             headcountPerFridayHolidayNight = 1;
             headcountPerNonFridayHolidayNight = 1;
-        }
-        else
-        {
-            if (headcountPerFridayHolidayNight <= 0)
-            {
-                headcountPerFridayHolidayNight = headcountPerRegularNight;
-            }
-            if (headcountPerNonFridayHolidayNight <= 0)
-            {
-                headcountPerNonFridayHolidayNight = headcountPerFridayHolidayNight;
-            }
         }
 
         var distinctDays = monthDates.Select(d => d.Date).Distinct().OrderBy(d => d).ToList();

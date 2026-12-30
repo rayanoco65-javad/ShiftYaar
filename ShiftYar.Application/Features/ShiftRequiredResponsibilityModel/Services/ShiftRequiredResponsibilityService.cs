@@ -382,20 +382,46 @@ namespace ShiftYar.Application.Features.ShiftRequiredResponsibilityModel.Service
             // ۳. اعتبارسنجی جمع کل نیازمندی‌های مسئولیت در شیفت با ظرفیت کل شیفت:
             // اگر ظرفیت بر اساس تخصص‌های مستقل تعریف شده باشد (بدون شناسه نقش)، مجموع نیازمندی‌های نقش نباید از آن تجاوز کند.
             // اما اگر دپارتمان مسئولیت‌محور است یا تخصص مستقل ندارد، ظرفیت از خود نقش‌ها تأمین می‌شود.
-            var pureSpecialtyCapacity = (shift.RequiredSpecialties ?? Enumerable.Empty<ShiftRequiredSpecialty>())
+            var pureSpecialtyReqs = (shift.RequiredSpecialties ?? Enumerable.Empty<ShiftRequiredSpecialty>())
                 .Where(s => !s.DepartmentResponsibilityId.HasValue)
-                .Sum(s => s.RequiredTottalCount ?? 0);
+                .ToList();
 
-            if (pureSpecialtyCapacity > 0)
+            if (pureSpecialtyReqs.Count > 0)
             {
+                var pureSpecialtyCapacity = pureSpecialtyReqs.Sum(s => s.RequiredTottalCount ?? 0);
                 var existingOtherResponsibilities = (shift.RequiredResponsibilities ?? Enumerable.Empty<ShiftRequiredResponsibility>())
                     .Where(r => !currentId.HasValue || r.Id != currentId.Value)
                     .ToList();
 
-                var sumResponsibilities = existingOtherResponsibilities.Sum(r => r.RequiredTotalCount ?? 0) + reqTotal;
-                if (sumResponsibilities > pureSpecialtyCapacity)
+                if (pureSpecialtyCapacity > 0)
                 {
-                    return (false, $"مجموع نفرات مسئولیت‌ها ({sumResponsibilities} نفر) نمی‌تواند از ظرفیت تخصص‌های مستقل شیفت ({pureSpecialtyCapacity} نفر) بیشتر باشد.");
+                    var sumResponsibilities = existingOtherResponsibilities.Sum(r => r.RequiredTotalCount ?? 0) + reqTotal;
+                    if (sumResponsibilities > pureSpecialtyCapacity)
+                    {
+                        return (false, $"مجموع نفرات مسئولیت‌ها ({sumResponsibilities} نفر) نمی‌تواند از ظرفیت تخصص‌های مستقل شیفت ({pureSpecialtyCapacity} نفر) بیشتر باشد.");
+                    }
+                }
+
+                if (dto.HolidayRequiredTotalCount.HasValue)
+                {
+                    var holSpecCap = pureSpecialtyReqs.Sum(s => s.HolidayRequiredTottalCount ?? s.RequiredTottalCount ?? 0);
+                    var sumHolResp = existingOtherResponsibilities.Sum(r => r.HolidayRequiredTotalCount ?? r.RequiredTotalCount ?? 0)
+                                     + dto.HolidayRequiredTotalCount.Value;
+                    if (sumHolResp > holSpecCap)
+                    {
+                        return (false, $"مجموع نفرات مسئولیت‌ها در روز تعطیل ({sumHolResp} نفر) نمی‌تواند از ظرفیت تخصص‌های مستقل شیفت در روز تعطیل ({holSpecCap} نفر) بیشتر باشد.");
+                    }
+                }
+
+                if (dto.NonFridayHolidayRequiredTotalCount.HasValue)
+                {
+                    var nonFriSpecCap = pureSpecialtyReqs.Sum(s => s.NonFridayHolidayRequiredTottalCount ?? s.HolidayRequiredTottalCount ?? s.RequiredTottalCount ?? 0);
+                    var sumNonFriResp = existingOtherResponsibilities.Sum(r => r.NonFridayHolidayRequiredTotalCount ?? r.HolidayRequiredTotalCount ?? r.RequiredTotalCount ?? 0)
+                                        + dto.NonFridayHolidayRequiredTotalCount.Value;
+                    if (sumNonFriResp > nonFriSpecCap)
+                    {
+                        return (false, $"مجموع نفرات مسئولیت‌ها در روز تعطیل غیرجمعه ({sumNonFriResp} نفر) نمی‌تواند از ظرفیت تخصص‌های مستقل شیفت در روز تعطیل غیرجمعه ({nonFriSpecCap} نفر) بیشتر باشد.");
+                    }
                 }
             }
 

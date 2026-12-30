@@ -659,7 +659,7 @@ public static class ShiftSeniorityDistributionGuard
     {
         var specialtyReq = shiftReq.SpecialtyRequirements
             .FirstOrDefault(r => r.SpecialtyId == receiver.SpecialtyId);
-        var day = specialtyReq?.ForDay(constraints.IsHoliday(date));
+        var day = specialtyReq?.ForDate(date, constraints.IsHoliday(date));
         if (specialtyReq == null || day == null || day.Value.RequiredTotalCount <= 0)
         {
             return true;

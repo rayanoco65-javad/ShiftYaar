@@ -507,6 +507,17 @@ public static class ShiftCoverageGuard
                     continue;
                 }
 
+                if (!CanRemoveNightWithoutViolatingQuota(solution, constraints, nightUser, date))
+                {
+                    if (TrySwapNightToRelieveUser(
+                            solution, constraints, nightReq, morningReq, eveningReq,
+                            nightUser, date, date, maxPerDay, ref morningDeficit, ref eveningDeficit))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
                 // انتخاب donorCandidate: ترجیحاً کسی که توانایی لانگ ندارد، مجاز به شب است، و استراحت‌های قبل و بعد را نقض نمی‌کند
                 var donorCandidates = constraints.UserConstraints
                     .Where(u => u.IsActive && u.SpecialtyId == nightUser.SpecialtyId && u.UserId != nightUser.UserId)
@@ -516,6 +527,7 @@ public static class ShiftCoverageGuard
                     .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == ShiftLabel.Night))
                     .Where(u => !u.RequiredShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel != ShiftLabel.Night))
                     .Where(u => !solution.IsLockedSkeleton(u.UserId, nightReq.ShiftId, date))
+                    .Where(u => NightQuotaEligibility.CanAssignInCoverageFill(solution, constraints, u, date))
                     .Where(u =>
                     {
                         var prevNight = solution.GetUserAssignments(u.UserId, date.AddDays(-1)).Any(a => a.ShiftLabel == ShiftLabel.Night);
@@ -603,6 +615,17 @@ public static class ShiftCoverageGuard
                         continue;
                     }
 
+                    if (!CanRemoveNightWithoutViolatingQuota(solution, constraints, yNightUser, yesterday))
+                    {
+                        if (TrySwapNightToRelieveUser(
+                                solution, constraints, nightReq, morningReq, eveningReq,
+                                yNightUser, yesterday, date, maxPerDay, ref morningDeficit, ref eveningDeficit))
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+
                     // انتخاب اهداکننده برای شب دیروز:
                     // اولویت ۱: پرسنلی که امروز مرخصی دارند (چون استراحت شب دیروز با مرخصی امروزش همپوشانی دارد و ظرفیت امروز را کم نمی‌کند)
                     // اولویت ۲: پرسنلی که تک‌شیفت هستند (توانایی لانگ ندارند)
@@ -615,6 +638,7 @@ public static class ShiftCoverageGuard
                         .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == yesterday.Date && s.ShiftLabel == ShiftLabel.Night))
                         .Where(u => !u.RequiredShiftSlots.Any(s => s.Date.Date == yesterday.Date && s.ShiftLabel != ShiftLabel.Night))
                         .Where(u => !solution.IsLockedSkeleton(u.UserId, nightReq.ShiftId, yesterday))
+                        .Where(u => NightQuotaEligibility.CanAssignInCoverageFill(solution, constraints, u, yesterday))
                         .Where(u =>
                         {
                             var prevPrevNight = solution.GetUserAssignments(u.UserId, yesterday.AddDays(-1)).Any(a => a.ShiftLabel == ShiftLabel.Night);
@@ -688,6 +712,495 @@ public static class ShiftCoverageGuard
                 }
             }
         }
+    }
+
+    private static bool TrySwapNightToRelieveUser(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        ShiftRequirement nightReq,
+        ShiftRequirement? morningReq,
+        ShiftRequirement? eveningReq,
+        UserConstraint targetUser,
+        DateTime nightDate,
+        DateTime reliefDate,
+        int maxPerDay,
+        ref int morningDeficit,
+        ref int eveningDeficit)
+    {
+        var donors = constraints.UserConstraints
+            .Where(u => u.IsActive && u.UserId != targetUser.UserId && u.ShiftType != ShiftTypes.FixedShift)
+            .Where(u => u.SpecialtyId == targetUser.SpecialtyId || nightReq.SpecialtyRequirements.Count == 1)
+            .Where(u => ShiftEligibilityResolver.MayTakeLabelOnDate(u, ShiftLabel.Night, nightDate, constraints.StartDate))
+            .Where(u => !u.UnavailableDates.Any(d => d.Date == nightDate.Date))
+            .Where(u => !u.UnavailableShiftSlots.Any(s => s.Date.Date == nightDate.Date && s.ShiftLabel == ShiftLabel.Night))
+            .Where(u => !solution.HasAssignment(u.UserId, nightReq.ShiftId, nightDate))
+            .Where(u => !solution.IsLockedSkeleton(u.UserId, nightReq.ShiftId, nightDate))
+            .Where(u => !u.RequiredShiftSlots.Any(s => s.Date.Date == nightDate.Date && s.ShiftLabel != ShiftLabel.Night))
+            .OrderBy(u => u.UnavailableDates.Any(d => d.Date == reliefDate.Date) ? 0 : 1)
+            .ThenBy(u => ShiftEligibilityResolver.SupportsMorningEveningCombo(u, maxPerDay) ? 1 : 0)
+            .ThenBy(u => !ShiftEligibilityResolver.MayTakeLabelOnDate(u, ShiftLabel.Morning, reliefDate, constraints.StartDate) ? 0 : 1)
+            .ThenBy(u => solution.GetUserAssignments(u.UserId, reliefDate).Any(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning) ? 1 : 0)
+            .ToList();
+
+        foreach (var donor in donors)
+        {
+            // اگر donor در reliefDate شیفت صبح دارد و این جابه‌جایی باعث حذف صبح او شود، سودی ندارد
+            var donorReliefMorning = solution.GetUserAssignments(donor.UserId, reliefDate)
+                .FirstOrDefault(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning);
+            if (nightDate.Date == reliefDate.AddDays(-1).Date && donorReliefMorning != null)
+            {
+                continue;
+            }
+
+            if (nightDate.Date == reliefDate.Date)
+            {
+                var donorNextMorning = solution.GetUserAssignments(donor.UserId, reliefDate.AddDays(1))
+                    .FirstOrDefault(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Morning);
+                if (donorNextMorning != null && (solution.IsLockedSkeleton(donor.UserId, donorNextMorning.ShiftId, reliefDate.AddDays(1)) ||
+                    ApprovedRequestGuard.IsApprovedRequiredSlot(donor, reliefDate.AddDays(1), ShiftLabel.Morning, donorNextMorning.ShiftId)))
+                {
+                    continue;
+                }
+            }
+
+            var donorNights = solution.GetUserAllAssignments(donor.UserId)
+                .Where(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Night)
+                .Where(a => a.Date.Date != nightDate.Date && a.Date.Date != reliefDate.Date && a.Date.Date != reliefDate.AddDays(-1).Date)
+                .Where(a => !solution.IsLockedSkeleton(donor.UserId, a.ShiftId, a.Date))
+                .Where(a => !ApprovedRequestGuard.IsApprovedRequiredSlot(donor, a.Date, ShiftLabel.Night, a.ShiftId))
+                .ToList();
+
+            foreach (var dNight in donorNights)
+            {
+                var swapDate = dNight.Date.Date;
+
+                // حفظ سهمیه شب تعطیل/آخرهفته در صورت تفاوت نوع روز
+                var fromHolNight = constraints.IsHolidayWeekendNight(nightDate);
+                var toHolNight = constraints.IsHolidayWeekendNight(swapDate);
+                if (fromHolNight != toHolNight)
+                {
+                    if (targetUser.ExactHolidayWeekendNightShiftCount.HasValue && fromHolNight &&
+                        NightQuotaEligibility.CountHolidayWeekendNights(solution, constraints, targetUser.UserId) <= targetUser.ExactHolidayWeekendNightShiftCount.Value)
+                    {
+                        continue;
+                    }
+                    if (donor.ExactHolidayWeekendNightShiftCount.HasValue && toHolNight &&
+                        NightQuotaEligibility.CountHolidayWeekendNights(solution, constraints, donor.UserId) <= donor.ExactHolidayWeekendNightShiftCount.Value)
+                    {
+                        continue;
+                    }
+                }
+
+                if (!ShiftEligibilityResolver.MayTakeLabelOnDate(targetUser, ShiftLabel.Night, swapDate, constraints.StartDate) ||
+                    targetUser.UnavailableDates.Any(d => d.Date == swapDate) ||
+                    targetUser.UnavailableShiftSlots.Any(s => s.Date.Date == swapDate && s.ShiftLabel == ShiftLabel.Night) ||
+                    solution.HasAssignment(targetUser.UserId, nightReq.ShiftId, swapDate))
+                {
+                    continue;
+                }
+
+                var targetSwapAsgs = solution.GetUserAssignments(targetUser.UserId, swapDate).Where(a => !a.IsOnCall).ToList();
+                if (targetSwapAsgs.Count > 1)
+                {
+                    continue;
+                }
+
+                SaShiftAssignment targetSwapDayAsg = targetSwapAsgs.FirstOrDefault();
+                var keepTargetSwapDayAsg = false;
+                if (targetSwapDayAsg != null)
+                {
+                    var swapMaxPerDay = constraints.HardRules.EnforceMaxShiftsPerDay
+                        ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+                        : 2;
+                    var swapApprovedCount = targetUser.RequiredShiftSlots.Count(s => s.Date.Date == swapDate);
+                    var effectiveSwapMax = Math.Max(swapMaxPerDay, swapApprovedCount);
+                    var existingSwapLabels = new List<ShiftLabel> { targetSwapDayAsg.ShiftLabel };
+                    var trialSwapLabels = new List<ShiftLabel> { targetSwapDayAsg.ShiftLabel, ShiftLabel.Night };
+                    if (targetUser.CanBypassMaxShiftsPerDay(trialSwapLabels, swapDate) && effectiveSwapMax < 2)
+                    {
+                        effectiveSwapMax = 2;
+                    }
+
+                    if (targetSwapDayAsg.ShiftLabel == ShiftLabel.Morning &&
+                        DailyAssignmentRules.CanAddShift(existingSwapLabels, ShiftLabel.Night, effectiveSwapMax, constraints.HardRules.ForbidDuplicateDailyAssignments) &&
+                        ShiftEligibilityResolver.IsAssignmentAllowed(targetUser, existingSwapLabels, ShiftLabel.Night, effectiveSwapMax, constraints.HardRules.ForbidDuplicateDailyAssignments, swapDate, constraints.StartDate))
+                    {
+                        keepTargetSwapDayAsg = true;
+                    }
+                    else
+                    {
+                        if ((targetSwapDayAsg.ShiftLabel != ShiftLabel.Morning && targetSwapDayAsg.ShiftLabel != ShiftLabel.Evening) ||
+                            ApprovedRequestGuard.IsApprovedRequiredSlot(targetUser, swapDate, targetSwapDayAsg.ShiftLabel, targetSwapDayAsg.ShiftId) ||
+                            solution.IsLockedSkeleton(targetUser.UserId, targetSwapDayAsg.ShiftId, swapDate) ||
+                            IsCoupledShiftOnDate(solution, targetUser, swapDate, targetSwapDayAsg.ShiftLabel) ||
+                            targetUser.RequiredPresenceDates.Any(d => d.Date == swapDate))
+                        {
+                            continue;
+                        }
+                    }
+                }
+
+                // بررسی تداخل استراحت برای targetUser در swapDate
+                var targetWithoutNight = solution.GetUserAllAssignments(targetUser.UserId)
+                    .Where(a => !(a.ShiftId == nightReq.ShiftId && a.Date.Date == nightDate.Date))
+                    .Where(a => keepTargetSwapDayAsg || targetSwapDayAsg == null || !(a.ShiftId == targetSwapDayAsg.ShiftId && a.Date.Date == swapDate))
+                    .ToList();
+                if (AdjacentShiftRestRules.WouldConflict(targetWithoutNight, swapDate, ShiftLabel.Night, constraints, userId: targetUser.UserId))
+                {
+                    continue;
+                }
+
+                if (MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(targetWithoutNight, targetUser, swapDate, constraints.HardRules.EnforceMaxConsecutiveShifts))
+                {
+                    continue;
+                }
+
+                var donorTodayAsgs = solution.GetUserAssignments(donor.UserId, nightDate).Where(a => !a.IsOnCall).ToList();
+                if (donorTodayAsgs.Any(a => ApprovedRequestGuard.IsApprovedRequiredSlot(donor, nightDate, a.ShiftLabel, a.ShiftId) ||
+                                            solution.IsLockedSkeleton(donor.UserId, a.ShiftId, nightDate) ||
+                                            IsCoupledShiftOnDate(solution, donor, nightDate, a.ShiftLabel)))
+                {
+                    continue;
+                }
+                if (donorTodayAsgs.Count > 1)
+                {
+                    continue;
+                }
+
+                SaShiftAssignment handoffDayAsg = donorTodayAsgs.FirstOrDefault();
+                var sameLabelSwapCompensation = handoffDayAsg != null &&
+                                                  targetSwapDayAsg != null &&
+                                                  !keepTargetSwapDayAsg &&
+                                                  handoffDayAsg.ShiftLabel == targetSwapDayAsg.ShiftLabel;
+                var sameHolidayKind = constraints.HolidayDates.Any(h => h.Date == nightDate.Date) ==
+                                      constraints.HolidayDates.Any(h => h.Date == swapDate.Date);
+
+                if (handoffDayAsg != null)
+                {
+                    if (handoffDayAsg.ShiftLabel != ShiftLabel.Morning && handoffDayAsg.ShiftLabel != ShiftLabel.Evening)
+                    {
+                        continue;
+                    }
+                    var donorQuotaPreserved = sameLabelSwapCompensation &&
+                                              (sameHolidayKind || (!donor.ExactHolidayMorningShiftCount.HasValue && !donor.ExactHolidayEveningShiftCount.HasValue));
+                    if (!donorQuotaPreserved && !CanRemoveDayShiftWithoutViolatingQuota(solution, constraints, donor, handoffDayAsg.ShiftLabel, nightDate))
+                    {
+                        continue;
+                    }
+                    if (targetUser.UnavailableDates.Any(d => d.Date == nightDate.Date) ||
+                        targetUser.UnavailableShiftSlots.Any(s => s.Date.Date == nightDate.Date && s.ShiftLabel == handoffDayAsg.ShiftLabel) ||
+                        solution.HasAssignment(targetUser.UserId, handoffDayAsg.ShiftId, nightDate) ||
+                        !ShiftEligibilityResolver.MayTakeLabelOnDate(targetUser, handoffDayAsg.ShiftLabel, nightDate, constraints.StartDate))
+                    {
+                        continue;
+                    }
+                    var targetOnNightDateWithoutNight = targetWithoutNight;
+                    var existingLabelsOnNightDate = targetOnNightDateWithoutNight
+                        .Where(a => a.Date.Date == nightDate.Date && !a.IsOnCall)
+                        .Select(a => a.ShiftLabel)
+                        .ToList();
+                    if (!DailyAssignmentRules.CanAddShift(existingLabelsOnNightDate, handoffDayAsg.ShiftLabel, maxPerDay, constraints.HardRules.ForbidDuplicateDailyAssignments) ||
+                        !ShiftEligibilityResolver.IsAssignmentAllowed(targetUser, existingLabelsOnNightDate, handoffDayAsg.ShiftLabel, maxPerDay, constraints.HardRules.ForbidDuplicateDailyAssignments, nightDate, constraints.StartDate) ||
+                        AdjacentShiftRestRules.WouldConflict(targetOnNightDateWithoutNight, nightDate, handoffDayAsg.ShiftLabel, constraints, userId: targetUser.UserId) ||
+                        MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(targetOnNightDateWithoutNight, targetUser, nightDate, constraints.HardRules.EnforceMaxConsecutiveShifts))
+                    {
+                        continue;
+                    }
+                    if (!OvertimeBalanceGuard.WouldPreserveSlotRequirements(solution, constraints, handoffDayAsg.ShiftId, nightDate, donor.UserId, targetUser.UserId))
+                    {
+                        continue;
+                    }
+                }
+
+                if (targetSwapDayAsg != null && !keepTargetSwapDayAsg)
+                {
+                    var targetQuotaPreserved = sameLabelSwapCompensation &&
+                                               (sameHolidayKind || (!targetUser.ExactHolidayMorningShiftCount.HasValue && !targetUser.ExactHolidayEveningShiftCount.HasValue));
+                    if (!targetQuotaPreserved && !CanRemoveDayShiftWithoutViolatingQuota(solution, constraints, targetUser, targetSwapDayAsg.ShiftLabel, swapDate))
+                    {
+                        continue;
+                    }
+                    if (donor.UnavailableDates.Any(d => d.Date == swapDate) ||
+                        donor.UnavailableShiftSlots.Any(s => s.Date.Date == swapDate && s.ShiftLabel == targetSwapDayAsg.ShiftLabel) ||
+                        solution.HasAssignment(donor.UserId, targetSwapDayAsg.ShiftId, swapDate) ||
+                        !ShiftEligibilityResolver.MayTakeLabelOnDate(donor, targetSwapDayAsg.ShiftLabel, swapDate, constraints.StartDate))
+                    {
+                        continue;
+                    }
+                    var donorOnSwapWithoutNight = solution.GetUserAssignments(donor.UserId, swapDate)
+                        .Where(a => !a.IsOnCall && !(a.ShiftId == dNight.ShiftId && a.Date.Date == swapDate))
+                        .ToList();
+                    var existingDonorLabelsOnSwap = donorOnSwapWithoutNight.Select(a => a.ShiftLabel).ToList();
+                    var donorSwapMax = constraints.HardRules.EnforceMaxShiftsPerDay
+                        ? Math.Max(1, constraints.GlobalConstraints.MaxShiftsPerDay)
+                        : 2;
+                    var donorSwapApproved = donor.RequiredShiftSlots.Count(s => s.Date.Date == swapDate);
+                    var effectiveDonorSwapMax = Math.Max(donorSwapMax, donorSwapApproved);
+                    var trialDonorSwapLabels = existingDonorLabelsOnSwap.Append(targetSwapDayAsg.ShiftLabel).Distinct().ToList();
+                    if (donor.CanBypassMaxShiftsPerDay(trialDonorSwapLabels, swapDate) && effectiveDonorSwapMax < 2)
+                    {
+                        effectiveDonorSwapMax = 2;
+                    }
+                    if (!DailyAssignmentRules.CanAddShift(existingDonorLabelsOnSwap, targetSwapDayAsg.ShiftLabel, effectiveDonorSwapMax, constraints.HardRules.ForbidDuplicateDailyAssignments) ||
+                        !ShiftEligibilityResolver.IsAssignmentAllowed(donor, existingDonorLabelsOnSwap, targetSwapDayAsg.ShiftLabel, effectiveDonorSwapMax, constraints.HardRules.ForbidDuplicateDailyAssignments, swapDate, constraints.StartDate))
+                    {
+                        continue;
+                    }
+                    if (!OvertimeBalanceGuard.WouldPreserveSlotRequirements(solution, constraints, targetSwapDayAsg.ShiftId, swapDate, targetUser.UserId, donor.UserId))
+                    {
+                        continue;
+                    }
+                }
+
+                var donorWithoutSwap = solution.GetUserAllAssignments(donor.UserId)
+                    .Where(a => !(a.ShiftId == dNight.ShiftId && a.Date.Date == swapDate))
+                    .Where(a => handoffDayAsg == null || !(a.ShiftId == handoffDayAsg.ShiftId && a.Date.Date == nightDate.Date))
+                    .ToList();
+                if (targetSwapDayAsg != null && !keepTargetSwapDayAsg)
+                {
+                    if (AdjacentShiftRestRules.WouldConflict(donorWithoutSwap, swapDate, targetSwapDayAsg.ShiftLabel, constraints, userId: donor.UserId) ||
+                        MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(donorWithoutSwap, donor, swapDate, constraints.HardRules.EnforceMaxConsecutiveShifts))
+                    {
+                        continue;
+                    }
+                    donorWithoutSwap.Add(new SaShiftAssignment
+                    {
+                        UserId = donor.UserId,
+                        ShiftId = targetSwapDayAsg.ShiftId,
+                        Date = swapDate,
+                        ShiftLabel = targetSwapDayAsg.ShiftLabel,
+                        IsOnCall = false
+                    });
+                }
+
+                // اگر donor در reliefDate شیفت عصر دارد و به خاطر !AllowEveningAfterNightShift با شب nightDate تداخل می‌کند،
+                // در صورت کمبود صبح روی reliefDate بررسی می‌کنیم آیا targetUser می‌تواند صبح+عصر (لانگ) reliefDate را تحویل بگیرد.
+                SaShiftAssignment donorReliefEveningHandoff = null;
+                if (nightDate.Date == reliefDate.AddDays(-1).Date &&
+                    morningDeficit > 0 &&
+                    morningReq != null &&
+                    eveningReq != null &&
+                    AdjacentShiftRestRules.WouldConflict(donorWithoutSwap, nightDate, ShiftLabel.Night, constraints, userId: donor.UserId))
+                {
+                    var candidateReliefEvening = solution.GetUserAssignments(donor.UserId, reliefDate)
+                        .FirstOrDefault(a => !a.IsOnCall && a.ShiftLabel == ShiftLabel.Evening);
+                    if (candidateReliefEvening != null &&
+                        !ApprovedRequestGuard.IsApprovedRequiredSlot(donor, reliefDate, ShiftLabel.Evening, candidateReliefEvening.ShiftId) &&
+                        !solution.IsLockedSkeleton(donor.UserId, candidateReliefEvening.ShiftId, reliefDate) &&
+                        !IsCoupledShiftOnDate(solution, donor, reliefDate, ShiftLabel.Evening) &&
+                        !donor.RequiredPresenceDates.Any(d => d.Date == reliefDate.Date) &&
+                        CanRemoveDayShiftWithoutViolatingQuota(solution, constraints, donor, ShiftLabel.Evening, reliefDate) &&
+                        ShiftEligibilityResolver.HasInherentPermission(targetUser, ShiftLabel.Morning) &&
+                        ShiftEligibilityResolver.HasInherentPermission(targetUser, ShiftLabel.Evening) &&
+                        ShiftEligibilityResolver.SupportsMorningEveningCombo(targetUser, maxPerDay) &&
+                        ShiftEligibilityResolver.MayTakeLabelOnDate(targetUser, ShiftLabel.Morning, reliefDate, constraints.StartDate) &&
+                        ShiftEligibilityResolver.MayTakeLabelOnDate(targetUser, ShiftLabel.Evening, reliefDate, constraints.StartDate) &&
+                        !targetUser.UnavailableDates.Any(d => d.Date == reliefDate.Date) &&
+                        !targetUser.UnavailableShiftSlots.Any(s => s.Date.Date == reliefDate.Date && (s.ShiftLabel == ShiftLabel.Morning || s.ShiftLabel == ShiftLabel.Evening)) &&
+                        !solution.GetUserAssignments(targetUser.UserId, reliefDate).Any(a => !a.IsOnCall))
+                    {
+                        var targetWithSwapNight = targetWithoutNight
+                            .Append(new SaShiftAssignment
+                            {
+                                UserId = targetUser.UserId,
+                                ShiftId = dNight.ShiftId,
+                                Date = swapDate,
+                                ShiftLabel = ShiftLabel.Night,
+                                IsOnCall = false
+                            })
+                            .ToList();
+                        if (handoffDayAsg != null)
+                        {
+                            targetWithSwapNight.Add(new SaShiftAssignment
+                            {
+                                UserId = targetUser.UserId,
+                                ShiftId = handoffDayAsg.ShiftId,
+                                Date = nightDate,
+                                ShiftLabel = handoffDayAsg.ShiftLabel,
+                                IsOnCall = false
+                            });
+                        }
+
+                        var canTakeMor = !AdjacentShiftRestRules.WouldConflict(targetWithSwapNight, reliefDate, ShiftLabel.Morning, constraints, userId: targetUser.UserId);
+                        if (canTakeMor)
+                        {
+                            targetWithSwapNight.Add(new SaShiftAssignment
+                            {
+                                UserId = targetUser.UserId,
+                                ShiftId = morningReq.ShiftId,
+                                Date = reliefDate,
+                                ShiftLabel = ShiftLabel.Morning,
+                                IsOnCall = false
+                            });
+                            var canTakeEve = !AdjacentShiftRestRules.WouldConflict(targetWithSwapNight, reliefDate, ShiftLabel.Evening, constraints, userId: targetUser.UserId) &&
+                                             OvertimeBalanceGuard.WouldPreserveSlotRequirements(solution, constraints, candidateReliefEvening.ShiftId, reliefDate, donor.UserId, targetUser.UserId);
+                            if (canTakeEve)
+                            {
+                                donorReliefEveningHandoff = candidateReliefEvening;
+                                donorWithoutSwap = donorWithoutSwap
+                                    .Where(a => !(a.ShiftId == candidateReliefEvening.ShiftId && a.Date.Date == reliefDate.Date))
+                                    .ToList();
+                            }
+                        }
+                    }
+                }
+
+                if (AdjacentShiftRestRules.WouldConflict(donorWithoutSwap, nightDate, ShiftLabel.Night, constraints, userId: donor.UserId))
+                {
+                    continue;
+                }
+
+                if (MaxConsecutiveWorkdayRules.WouldExceedMaxConsecutiveWorkdays(donorWithoutSwap, donor, nightDate, constraints.HardRules.EnforceMaxConsecutiveShifts))
+                {
+                    continue;
+                }
+
+                // بررسی حفظ ترکیب مسئولین روی هر دو تاریخ
+                if (ShiftManagerRules.RequiresAnyManager(nightReq))
+                {
+                    if (!OvertimeBalanceGuard.WouldPreserveManagerMix(solution, constraints, nightReq.ShiftId, nightDate, targetUser.UserId, donor.UserId) ||
+                        !OvertimeBalanceGuard.WouldPreserveManagerMix(solution, constraints, dNight.ShiftId, swapDate, donor.UserId, targetUser.UserId))
+                    {
+                        continue;
+                    }
+                }
+
+                solution.RemoveAssignment(targetUser.UserId, nightReq.ShiftId, nightDate, force: true);
+                solution.RemoveAssignment(donor.UserId, dNight.ShiftId, swapDate, force: true);
+                if (handoffDayAsg != null)
+                {
+                    solution.RemoveAssignment(donor.UserId, handoffDayAsg.ShiftId, nightDate, force: true);
+                    solution.AddAssignment(targetUser.UserId, handoffDayAsg.ShiftId, nightDate, handoffDayAsg.ShiftLabel, isOnCall: false);
+                }
+                if (targetSwapDayAsg != null && !keepTargetSwapDayAsg)
+                {
+                    solution.RemoveAssignment(targetUser.UserId, targetSwapDayAsg.ShiftId, swapDate, force: true);
+                    solution.AddAssignment(donor.UserId, targetSwapDayAsg.ShiftId, swapDate, targetSwapDayAsg.ShiftLabel, isOnCall: false);
+                }
+                if (donorReliefEveningHandoff != null)
+                {
+                    solution.RemoveAssignment(donor.UserId, donorReliefEveningHandoff.ShiftId, reliefDate, force: true);
+                    solution.AddAssignment(targetUser.UserId, donorReliefEveningHandoff.ShiftId, reliefDate, ShiftLabel.Evening, isOnCall: false);
+                }
+                solution.AddAssignment(donor.UserId, nightReq.ShiftId, nightDate, ShiftLabel.Night, isOnCall: false);
+                solution.AddAssignment(targetUser.UserId, dNight.ShiftId, swapDate, ShiftLabel.Night, isOnCall: false);
+
+                if (morningDeficit > 0 && morningReq != null &&
+                    ShiftEligibilityResolver.HasInherentPermission(targetUser, ShiftLabel.Morning) &&
+                    ShiftEligibilityResolver.MayTakeLabelOnDate(targetUser, ShiftLabel.Morning, reliefDate, constraints.StartDate) &&
+                    !targetUser.UnavailableDates.Any(d => d.Date == reliefDate.Date) &&
+                    !targetUser.UnavailableShiftSlots.Any(s => s.Date.Date == reliefDate.Date && s.ShiftLabel == ShiftLabel.Morning) &&
+                    !solution.HasAssignment(targetUser.UserId, morningReq.ShiftId, reliefDate) &&
+                    !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(targetUser.UserId), reliefDate, ShiftLabel.Morning, constraints, userId: targetUser.UserId))
+                {
+                    solution.AddAssignment(targetUser.UserId, morningReq.ShiftId, reliefDate, ShiftLabel.Morning, isOnCall: false);
+                    morningDeficit--;
+                }
+
+                if (eveningDeficit > 0 && eveningReq != null &&
+                    ShiftEligibilityResolver.HasInherentPermission(targetUser, ShiftLabel.Evening) &&
+                    ShiftEligibilityResolver.MayTakeLabelOnDate(targetUser, ShiftLabel.Evening, reliefDate, constraints.StartDate) &&
+                    !targetUser.UnavailableDates.Any(d => d.Date == reliefDate.Date) &&
+                    !targetUser.UnavailableShiftSlots.Any(s => s.Date.Date == reliefDate.Date && s.ShiftLabel == ShiftLabel.Evening) &&
+                    !solution.HasAssignment(targetUser.UserId, eveningReq.ShiftId, reliefDate) &&
+                    !AdjacentShiftRestRules.WouldConflict(solution.GetUserAllAssignments(targetUser.UserId), reliefDate, ShiftLabel.Evening, constraints, userId: targetUser.UserId))
+                {
+                    solution.AddAssignment(targetUser.UserId, eveningReq.ShiftId, reliefDate, ShiftLabel.Evening, isOnCall: false);
+                    eveningDeficit--;
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CanRemoveDayShiftWithoutViolatingQuota(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        ShiftLabel label,
+        DateTime date)
+    {
+        if (label == ShiftLabel.Morning)
+        {
+            if (user.ExactMorningShiftCount.HasValue &&
+                DayShiftQuotaEligibility.CountLabel(solution, user.UserId, ShiftLabel.Morning) <= user.ExactMorningShiftCount.Value)
+            {
+                return false;
+            }
+
+            if (user.ExactHolidayMorningShiftCount.HasValue &&
+                constraints.IsHoliday(date) &&
+                DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, ShiftLabel.Morning) <= user.ExactHolidayMorningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+        else if (label == ShiftLabel.Evening)
+        {
+            if (user.ExactEveningShiftCount.HasValue &&
+                DayShiftQuotaEligibility.CountLabel(solution, user.UserId, ShiftLabel.Evening) <= user.ExactEveningShiftCount.Value)
+            {
+                return false;
+            }
+
+            if (user.ExactHolidayEveningShiftCount.HasValue &&
+                constraints.IsHoliday(date) &&
+                DayShiftQuotaEligibility.CountHolidayLabel(solution, constraints, user.UserId, ShiftLabel.Evening) <= user.ExactHolidayEveningShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (user.ExactHolidayShiftCount.HasValue &&
+            constraints.IsHoliday(date) &&
+            HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, user.UserId) <= user.ExactHolidayShiftCount.Value)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool CanRemoveNightWithoutViolatingQuota(
+        ShiftSolution solution,
+        ShiftConstraints constraints,
+        UserConstraint user,
+        DateTime nightDate)
+    {
+        if (user.ExactNightShiftCount.HasValue)
+        {
+            var currentNights = solution.GetUserAllAssignments(user.UserId)
+                .Count(a => a.ShiftLabel == ShiftLabel.Night && !a.IsOnCall);
+            if (currentNights <= user.ExactNightShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (user.ExactHolidayWeekendNightShiftCount.HasValue && constraints.IsHolidayWeekendNight(nightDate))
+        {
+            var currentHolNights = solution.GetUserAllAssignments(user.UserId)
+                .Count(a => a.ShiftLabel == ShiftLabel.Night && !a.IsOnCall && constraints.IsHolidayWeekendNight(a.Date));
+            if (currentHolNights <= user.ExactHolidayWeekendNightShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        if (user.ExactHolidayShiftCount.HasValue &&
+            (constraints.IsHolidayWeekendNight(nightDate) || constraints.IsHoliday(nightDate)))
+        {
+            var currentHolTotal = HolidayQuotaRules.CountTotalHolidayShifts(solution, constraints, user.UserId);
+            if (currentHolTotal <= user.ExactHolidayShiftCount.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void StripSpecialtyExcess(
@@ -1751,6 +2264,22 @@ public static class ShiftCoverageGuard
         var approvedCount = user.RequiredShiftSlots.Count(s => s.Date.Date == date.Date);
         var effectiveMax = Math.Max(maxPerDay, approvedCount);
         var existing = solution.GetUserAssignments(user.UserId, date).Select(a => a.ShiftLabel).ToList();
+        var requiredCoupled = user.GetRequiredCoupledShift(label);
+        if (requiredCoupled.HasValue && !existing.Contains(requiredCoupled.Value))
+        {
+            var partnerShift = constraints.ShiftRequirements.FirstOrDefault(r => r.ShiftLabel == requiredCoupled.Value);
+            var isHoliday = constraints.IsHoliday(date);
+            var hasPartnerCap = partnerShift != null && partnerShift.SpecialtyRequirements.Any(sr =>
+                (sr.SpecialtyId == user.SpecialtyId || partnerShift.SpecialtyRequirements.Count == 1) &&
+                sr.ForDate(date, isHoliday).RequiredTotalCount > 0);
+            if (!hasPartnerCap ||
+                user.UnavailableDates.Any(d => d.Date == date.Date) ||
+                user.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == requiredCoupled.Value))
+            {
+                return false;
+            }
+        }
+
         var trialLabels = existing.Append(label).Distinct().ToList();
         if (user.CanBypassMaxShiftsPerDay(trialLabels, date) && effectiveMax < 2)
         {
