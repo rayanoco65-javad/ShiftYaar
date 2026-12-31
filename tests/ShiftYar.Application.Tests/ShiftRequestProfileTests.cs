@@ -63,6 +63,54 @@ public class ShiftRequestProfileTests
         Assert.Equal(3, dto.DepartmentId);
         Assert.Equal("سمانه نظری", dto.UserFullName);
         Assert.Equal("سوپروایزر بخش", dto.SupervisorFullName);
+        Assert.Single(dto.ShiftLabels);
+        Assert.Equal(ShiftLabel.Night, dto.ShiftLabels[0]);
+    }
+
+    [Fact]
+    public void ShiftRequest_WithTargetPatternMorningEvening_MapsShiftLabelsToMorningAndEvening()
+    {
+        var gregorianDate = new DateTime(2026, 11, 5, 0, 0, 0, DateTimeKind.Unspecified);
+        var request = new ShiftRequest
+        {
+            Id = 4001,
+            UserId = 12,
+            RequestDate = gregorianDate,
+            ShiftLabel = null,
+            TargetPattern = ShiftRequestPattern.MorningEvening,
+            RequestAction = RequestAction.RequestToBeOnShift,
+            RequestType = RequestType.SpecificShift,
+            Status = RequestStatus.Approved
+        };
+
+        var dto = _mapper.Map<ShiftRequestDtoGet>(request);
+
+        Assert.NotNull(dto);
+        Assert.Null(dto.ShiftLabel);
+        Assert.Equal(ShiftRequestPattern.MorningEvening, dto.TargetPattern);
+        Assert.Equal(new[] { ShiftLabel.Morning, ShiftLabel.Evening }, dto.ShiftLabels);
+    }
+
+    [Fact]
+    public void ShiftRequest_WithTargetPatternMorningNight_MapsShiftLabelsToMorningAndNight()
+    {
+        var request = new ShiftRequest
+        {
+            Id = 4002,
+            UserId = 12,
+            RequestDate = new DateTime(2026, 11, 6),
+            ShiftLabel = null,
+            TargetPattern = ShiftRequestPattern.MorningNight,
+            RequestAction = RequestAction.RequestToBeOnShift,
+            RequestType = RequestType.SpecificShift,
+            Status = RequestStatus.Pending
+        };
+
+        var dto = _mapper.Map<ShiftRequestDtoGet>(request);
+
+        Assert.NotNull(dto);
+        Assert.Equal(ShiftRequestPattern.MorningNight, dto.TargetPattern);
+        Assert.Equal(new[] { ShiftLabel.Morning, ShiftLabel.Night }, dto.ShiftLabels);
     }
 
     [Fact]

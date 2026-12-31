@@ -114,11 +114,11 @@ I'll add a comprehensive Markdown guide file with step-by-step operations and ex
 ## 4.5) درخواست‌های شیفت تأییدشده (ShiftRequest)
 - فقط `Approved` در `LoadConstraintsAsync` اعمال می‌شوند.
 - OFF کل‌روز یا OFF صبح → علاوه بر همان روز/شیفت، **شب روز قبل** هم در `UnavailableShiftSlots` مسدود می‌شود.
-- حضور شیفت‌مشخص → انتساب اجباری (`ApprovedRequestGuard`).
-- تأیید حضور بیش از ظرفیت شیفت/تخصص در `ShiftRequestService` رد می‌شود (`ApprovedOnShiftCapacityValidator`).
+- حضور شیفت‌مشخص → انتساب اجباری (`ApprovedRequestGuard`)؛ برای تک‌شیفت از `ShiftLabel` و برای ترکیب مجاز روزانه در یک درخواست از `TargetPattern` (`MorningEvening` / `MorningNight`) پشتیبانی می‌شود و `LoadConstraintsAsync` تمام برچسب‌های مؤثر (`GetEffectiveShiftLabels`) را اعمال می‌کند.
+- تأیید حضور بیش از ظرفیت شیفت/تخصص در `ShiftRequestService` رد می‌شود (`ApprovedOnShiftCapacityValidator`) و برای درخواست ترکیبی، ظرفیت هر دو شیفت متناظر کنترل می‌شود.
 - تأیید عدم‌حضور (مرخصی روزانه) بیش از سقف مجاز روزانه در `ShiftRequestService` رد می‌شود (`ApprovedLeaveCapacityValidator`). سقف مجاز روزانه بر اساس تفاضل کل پرسنل فعال تخصص و حداقل پرسنل مورد نیاز (مجموع نیاز شیفت‌های امروز + استراحت اجباری شیفت شب روز قبل) تعیین می‌گردد.
 - **اولویت قطعی بر تناوب هفتگی:** درخواست شیفت تأییدشده بر قانون تناوب هفتگی اولویت دارد و در صورت تایید، شیفت درخواستی کاربر بدون مانع اعمال می‌گردد.
-- **اولویت قطعی بر سقف حداکثر شیفت در روز:** در صورتی که تنظیم «اعمال حداکثر شیفت در روز» روی ۱ باشد ولی کاربر دو درخواست شیفت تأییدشده در یک روز داشته باشد (مانند صبح و عصر)، درخواست‌های تأییدشده بر سقف روزانه اولویت داشته و هر دو شیفت بدون خطا در برنامه قرار می‌گیرند.
+- **اولویت قطعی بر سقف حداکثر شیفت در روز:** در صورتی که تنظیم «اعمال حداکثر شیفت در روز» روی ۱ باشد ولی کاربر یک درخواست ترکیبی تأییدشده (`MorningEvening` / `MorningNight`) یا دو درخواست مجزا در یک روز داشته باشد، درخواست‌های تأییدشده بر سقف روزانه اولویت داشته و هر دو شیفت بدون خطا در برنامه قرار می‌گیرند.
 - **درخواست‌های دوره‌ای و الگوی هفتگی (`WeeklyDayPattern = 2`, `NightAllowedWeekdays = 3`, `OddEvenWeekdayPattern = 4`):**
   - قوانین تأییدشده در `LoadConstraintsAsync` روی `UserConstraint` و `OrToolsUserConstraint` بارگذاری شده و از طریق `UserWeeklyPatternRules` و `ShiftEligibilityResolver` در تمام گاردهای SA (شامل `CoupledShiftRuleGuard`، `ShiftEligibilityGuard`، `ExactNightQuotaGuard` و `NightQuotaEligibility`) و همچنین `OrToolsCPSatScheduler` اعمال می‌شوند.
   - درخواست‌های تکی (`RequiredShiftSlots` / `UnavailableDates` / `UnavailableShiftSlots`) بر قوانین دوره‌ای اولویت دارند؛ در `OddEvenWeekdayPattern` روزهای جمعه و شیفت شب مستثنی هستند و اگر کاربر با قانون زوج=`E` درخواست تکی `ON` صبح برای چهارشنبه داشته باشد، در صورت نبود `OFF` عصر و مجاز بودن `ME` به‌صورت `ME` زمان‌بندی می‌شود.

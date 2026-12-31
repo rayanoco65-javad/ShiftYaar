@@ -3228,57 +3228,62 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         }
                         else
                         {
-                            if (!req.ShiftLabel.HasValue)
+                            var effectiveOffLabels = Domain.Enums.ShiftRequestModel.ShiftRequestEnumHelpers.GetEffectiveShiftLabels(
+                                req.RequestType, req.ShiftLabel, req.TargetPattern);
+                            if (effectiveOffLabels.Count == 0)
                             {
                                 skippedIncomplete++;
                                 _logger.LogWarning(
-                                    "LoadConstraints: Skipping SpecificShift OFF request {RequestId} — ShiftLabel is null",
+                                    "LoadConstraints: Skipping SpecificShift OFF request {RequestId} — ShiftLabel and TargetPattern are null",
                                     req.Id);
                                 continue;
                             }
 
-                            var (resolvedLabel, resolvedShiftId) = ResolveRequestShiftMapping(
-                                (int)req.ShiftLabel.Value, departmentShifts);
+                            foreach (var requestedOffLabel in effectiveOffLabels)
+                            {
+                                var (resolvedLabel, resolvedShiftId) = ResolveRequestShiftMapping(
+                                    (int)requestedOffLabel, departmentShifts);
 
-                            if (!IsValidShiftLabel(resolvedLabel))
-                            {
-                                skippedIncomplete++;
-                                _logger.LogWarning(
-                                    "LoadConstraints: Skipping OFF request {RequestId} — unresolved ShiftLabel raw={Raw}",
-                                    req.Id, (int)req.ShiftLabel.Value);
-                                continue;
-                            }
-
-                            if ((int)req.ShiftLabel.Value != (int)resolvedLabel)
-                            {
-                                _logger.LogWarning(
-                                    "LoadConstraints: OFF request {RequestId} ShiftLabel remapped raw={Raw} → {Label} (ShiftId={ShiftId})",
-                                    req.Id, (int)req.ShiftLabel.Value, resolvedLabel, resolvedShiftId);
-                            }
-
-                            var slot = new ShiftSlotConstraint
-                            {
-                                Date = date,
-                                ShiftLabel = resolvedLabel,
-                                ShiftId = resolvedShiftId
-                            };
-                            if (!uc.UnavailableShiftSlots.Any(s =>
-                                    s.Date.Date == slot.Date.Date &&
-                                    s.ShiftLabel == slot.ShiftLabel &&
-                                    s.ShiftId == slot.ShiftId))
-                            {
-                                uc.UnavailableShiftSlots.Add(slot);
-                                appliedOffSlot++;
-                                if (ApprovedOffNightBeforeRules.RequiresNightBeforeBlock(
-                                        req.RequestType.Value, resolvedLabel))
+                                if (!IsValidShiftLabel(resolvedLabel))
                                 {
-                                    ApprovedOffNightBeforeRules.ApplyNightBeforeOffConstraint(
-                                        uc, date, departmentShifts, ResolveDepartmentShiftLabel);
+                                    skippedIncomplete++;
+                                    _logger.LogWarning(
+                                        "LoadConstraints: Skipping OFF request {RequestId} — unresolved ShiftLabel raw={Raw}",
+                                        req.Id, (int)requestedOffLabel);
+                                    continue;
                                 }
 
-                                _logger.LogInformation(
-                                    "LoadConstraints: OFF-Slot UserId={UserId} Date={Date:yyyy-MM-dd} Label={Label} ShiftId={ShiftId} RequestId={RequestId}",
-                                    uc.UserId, date, slot.ShiftLabel, slot.ShiftId, req.Id);
+                                if ((int)requestedOffLabel != (int)resolvedLabel)
+                                {
+                                    _logger.LogWarning(
+                                        "LoadConstraints: OFF request {RequestId} ShiftLabel remapped raw={Raw} → {Label} (ShiftId={ShiftId})",
+                                        req.Id, (int)requestedOffLabel, resolvedLabel, resolvedShiftId);
+                                }
+
+                                var slot = new ShiftSlotConstraint
+                                {
+                                    Date = date,
+                                    ShiftLabel = resolvedLabel,
+                                    ShiftId = resolvedShiftId
+                                };
+                                if (!uc.UnavailableShiftSlots.Any(s =>
+                                        s.Date.Date == slot.Date.Date &&
+                                        s.ShiftLabel == slot.ShiftLabel &&
+                                        s.ShiftId == slot.ShiftId))
+                                {
+                                    uc.UnavailableShiftSlots.Add(slot);
+                                    appliedOffSlot++;
+                                    if (ApprovedOffNightBeforeRules.RequiresNightBeforeBlock(
+                                            req.RequestType.Value, resolvedLabel))
+                                    {
+                                        ApprovedOffNightBeforeRules.ApplyNightBeforeOffConstraint(
+                                            uc, date, departmentShifts, ResolveDepartmentShiftLabel);
+                                    }
+
+                                    _logger.LogInformation(
+                                        "LoadConstraints: OFF-Slot UserId={UserId} Date={Date:yyyy-MM-dd} Label={Label} ShiftId={ShiftId} RequestId={RequestId}",
+                                        uc.UserId, date, slot.ShiftLabel, slot.ShiftId, req.Id);
+                                }
                             }
                         }
                     }
@@ -3330,79 +3335,76 @@ namespace ShiftYar.Application.Features.ShiftModel.Services
                         }
                         else
                         {
-                            ShiftLabel resolvedLabel;
-                            int? resolvedShiftId;
-
-                            if (!req.ShiftLabel.HasValue)
+                            var labelsToApply = new List<ShiftLabel>();
+                            var effectiveOnLabels = Domain.Enums.ShiftRequestModel.ShiftRequestEnumHelpers.GetEffectiveShiftLabels(
+                                req.RequestType, req.ShiftLabel, req.TargetPattern);
+                            if (effectiveOnLabels.Count > 0)
                             {
-                                if (uc.ShiftType == ShiftTypes.FixedShift)
-                                {
-                                    var fixedLabel = uc.ShiftSubType == ShiftSubTypes.FixedNight
-                                        ? ShiftLabel.Night
-                                        : (uc.ShiftSubType == ShiftSubTypes.FixedEvening ? ShiftLabel.Evening : ShiftLabel.Morning);
-                                    var resolved = ResolveRequestShiftMapping(
-                                        (int)fixedLabel, departmentShifts);
-                                    resolvedLabel = resolved.Label;
-                                    resolvedShiftId = resolved.ShiftId;
-                                }
-                                else
-                                {
-                                    skippedIncomplete++;
-                                    _logger.LogWarning(
-                                        "LoadConstraints: Skipping SpecificShift ON request {RequestId} — ShiftLabel is null",
-                                        req.Id);
-                                    continue;
-                                }
+                                labelsToApply.AddRange(effectiveOnLabels);
+                            }
+                            else if (uc.ShiftType == ShiftTypes.FixedShift)
+                            {
+                                var fixedLabel = uc.ShiftSubType == ShiftSubTypes.FixedNight
+                                    ? ShiftLabel.Night
+                                    : (uc.ShiftSubType == ShiftSubTypes.FixedEvening ? ShiftLabel.Evening : ShiftLabel.Morning);
+                                labelsToApply.Add(fixedLabel);
                             }
                             else
                             {
-                                var resolved = ResolveRequestShiftMapping(
-                                    (int)req.ShiftLabel.Value, departmentShifts);
-                                resolvedLabel = resolved.Label;
-                                resolvedShiftId = resolved.ShiftId;
+                                skippedIncomplete++;
+                                _logger.LogWarning(
+                                    "LoadConstraints: Skipping SpecificShift ON request {RequestId} — ShiftLabel and TargetPattern are null",
+                                    req.Id);
+                                continue;
+                            }
+
+                            foreach (var requestedOnLabel in labelsToApply)
+                            {
+                                var (resolvedLabel, resolvedShiftId) = ResolveRequestShiftMapping(
+                                    (int)requestedOnLabel, departmentShifts);
 
                                 if (!IsValidShiftLabel(resolvedLabel))
                                 {
                                     skippedIncomplete++;
                                     _logger.LogWarning(
                                         "LoadConstraints: Skipping ON request {RequestId} — unresolved ShiftLabel raw={Raw}",
-                                        req.Id, (int)req.ShiftLabel.Value);
+                                        req.Id, (int)requestedOnLabel);
                                     continue;
                                 }
 
-                                if ((int)req.ShiftLabel.Value != (int)resolvedLabel)
+                                if ((int)requestedOnLabel != (int)resolvedLabel)
                                 {
                                     _logger.LogWarning(
                                         "LoadConstraints: ON request {RequestId} ShiftLabel remapped raw={Raw} → {Label} (ShiftId={ShiftId})",
-                                        req.Id, (int)req.ShiftLabel.Value, resolvedLabel, resolvedShiftId);
+                                        req.Id, (int)requestedOnLabel, resolvedLabel, resolvedShiftId);
                                 }
-                            }
 
-                            var slot = new ShiftSlotConstraint
-                            {
-                                Date = date,
-                                ShiftLabel = resolvedLabel,
-                                ShiftId = resolvedShiftId
-                            };
-                            if (!uc.RequiredShiftSlots.Any(s =>
-                                    s.Date.Date == slot.Date.Date &&
-                                    s.ShiftLabel == slot.ShiftLabel &&
-                                    s.ShiftId == slot.ShiftId))
-                            {
-                                uc.RequiredShiftSlots.Add(slot);
-                                // ON صریح بر OFF مشتق همان روز/شیفت اولویت دارد
-                                uc.UnavailableShiftSlots.RemoveAll(s =>
-                                    s.Date.Date == slot.Date.Date && s.ShiftLabel == slot.ShiftLabel);
-                                // و همچنین بر عدم‌حضور کل‌روز همان روز اولویت قطعی دارد
-                                uc.UnavailableDates.RemoveAll(d => d.Date == slot.Date.Date);
+                                var slot = new ShiftSlotConstraint
+                                {
+                                    Date = date,
+                                    ShiftLabel = resolvedLabel,
+                                    ShiftId = resolvedShiftId
+                                };
+                                if (!uc.RequiredShiftSlots.Any(s =>
+                                        s.Date.Date == slot.Date.Date &&
+                                        s.ShiftLabel == slot.ShiftLabel &&
+                                        s.ShiftId == slot.ShiftId))
+                                {
+                                    uc.RequiredShiftSlots.Add(slot);
+                                    // ON صریح بر OFF مشتق همان روز/شیفت اولویت دارد
+                                    uc.UnavailableShiftSlots.RemoveAll(s =>
+                                        s.Date.Date == slot.Date.Date && s.ShiftLabel == slot.ShiftLabel);
+                                    // و همچنین بر عدم‌حضور کل‌روز همان روز اولویت قطعی دارد
+                                    uc.UnavailableDates.RemoveAll(d => d.Date == slot.Date.Date);
 
-                                // اولویت درخواست تأییدشده بر مجوزهای شیفت کاربر
-                                EnsureLabelPermitted(uc, slot.ShiftLabel);
+                                    // اولویت درخواست تأییدشده بر مجوزهای شیفت کاربر
+                                    EnsureLabelPermitted(uc, slot.ShiftLabel);
 
-                                appliedOnSlot++;
-                                _logger.LogInformation(
-                                    "LoadConstraints: ON-Slot UserId={UserId} Date={Date:yyyy-MM-dd} Label={Label} ShiftId={ShiftId} RequestId={RequestId}",
-                                    uc.UserId, date, slot.ShiftLabel, slot.ShiftId, req.Id);
+                                    appliedOnSlot++;
+                                    _logger.LogInformation(
+                                        "LoadConstraints: ON-Slot UserId={UserId} Date={Date:yyyy-MM-dd} Label={Label} ShiftId={ShiftId} RequestId={RequestId}",
+                                        uc.UserId, date, slot.ShiftLabel, slot.ShiftId, req.Id);
+                                }
                             }
                         }
                     }

@@ -15,15 +15,8 @@ namespace ShiftYar.Application.Common.Utilities;
 /// </summary>
 public static class UserWeeklyPatternRules
 {
-    public static IReadOnlyList<ShiftLabel> GetPatternLabels(ShiftRequestPattern pattern) => pattern switch
-    {
-        ShiftRequestPattern.Morning => new[] { ShiftLabel.Morning },
-        ShiftRequestPattern.Evening => new[] { ShiftLabel.Evening },
-        ShiftRequestPattern.Night => new[] { ShiftLabel.Night },
-        ShiftRequestPattern.MorningEvening => new[] { ShiftLabel.Morning, ShiftLabel.Evening },
-        ShiftRequestPattern.MorningNight => new[] { ShiftLabel.Morning, ShiftLabel.Night },
-        _ => Array.Empty<ShiftLabel>()
-    };
+    public static IReadOnlyList<ShiftLabel> GetPatternLabels(ShiftRequestPattern pattern) =>
+        ShiftRequestEnumHelpers.GetPatternLabels(pattern);
 
     public static bool PatternIncludesDayShift(ShiftRequestPattern pattern) =>
         pattern != ShiftRequestPattern.Night;

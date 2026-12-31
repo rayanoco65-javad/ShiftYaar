@@ -226,7 +226,11 @@ public static class ApprovedLeaveCapacityValidator
         DateTime? requestDate = null,
         IDictionary<int, (bool IsActive, ShiftLabel? FirstWeekShift)>? userWeeklyAlternatingLookup = null)
     {
-        if (maxShiftsPerDay < 2 || users == null || morningDemand <= 0 || (eveningDemand <= 0 && nightDemand <= 0))
+        var hasApprovedOnRequests =
+            (approvedRequestsOnDate != null && approvedRequestsOnDate.Any(r => r.RequestAction == RequestAction.RequestToBeOnShift)) ||
+            pendingRequest?.RequestAction == RequestAction.RequestToBeOnShift;
+
+        if ((maxShiftsPerDay < 2 && !hasApprovedOnRequests) || users == null || morningDemand <= 0 || (eveningDemand <= 0 && nightDemand <= 0))
         {
             return 0;
         }
@@ -239,65 +243,7 @@ public static class ApprovedLeaveCapacityValidator
 
         var allRequestsYesterday = (approvedRequestsYesterday ?? Enumerable.Empty<ShiftRequest>()).ToList();
 
-        var fullDayOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.FullDay)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var morningOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Morning)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var eveningOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Evening)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var nightOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Night)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var todayMorningOnUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        (r.ShiftLabel == ShiftLabel.Morning || (r.RequestType == RequestType.FullDay && IsFixedMorning(r.User ?? users.FirstOrDefault(u => u.Id == r.UserId)))))
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var todayEveningOnUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        (r.ShiftLabel == ShiftLabel.Evening || (r.RequestType == RequestType.FullDay && IsFixedEvening(r.User ?? users.FirstOrDefault(u => u.Id == r.UserId)))))
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var todayNightOnUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        (r.ShiftLabel == ShiftLabel.Night || (r.RequestType == RequestType.FullDay && IsFixedNight(r.User ?? users.FirstOrDefault(u => u.Id == r.UserId)))))
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var yesterdayNightOnUserIds = allRequestsYesterday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Night)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
+        var sets = ExtractDailyRequestSets(users, allRequestsToday, allRequestsYesterday);
 
         int countMeOnly = 0;
         int countMnOnly = 0;
@@ -308,26 +254,31 @@ public static class ApprovedLeaveCapacityValidator
             if (!user.Id.HasValue) continue;
             var uid = user.Id.Value;
 
-            if (fullDayOffUserIds.Contains(uid)) continue;
-            if (yesterdayNightOnUserIds.Contains(uid)) continue;
+            if (sets.FullDayOffUserIds.Contains(uid)) continue;
+            if (sets.YesterdayNightOnUserIds.Contains(uid)) continue;
 
-            var canDoMorning = !morningOffUserIds.Contains(uid) &&
-                               !todayNightOnUserIds.Contains(uid) &&
-                               (!todayEveningOnUserIds.Contains(uid) || CanUserPerformMorningEvening(user, maxShiftsPerDay)) &&
-                               (todayMorningOnUserIds.Contains(uid) || (requestDate.HasValue ? MayUserTakeLabelOnDate(user, ShiftLabel.Morning, requestDate.Value, userWeeklyAlternatingLookup) : MayUserTakeLabel(user, ShiftLabel.Morning)));
+            var hasApprovedMe = sets.TodayMorningOnUserIds.Contains(uid) && sets.TodayEveningOnUserIds.Contains(uid);
+            var hasApprovedMn = sets.TodayMorningOnUserIds.Contains(uid) && sets.TodayNightOnUserIds.Contains(uid);
+            var allowsMe = hasApprovedMe || CanUserPerformMorningEvening(user, maxShiftsPerDay);
+            var allowsMn = hasApprovedMn || CanUserPerformMorningNight(user, maxShiftsPerDay);
 
-            var canDoEvening = !eveningOffUserIds.Contains(uid) &&
-                               !todayNightOnUserIds.Contains(uid) &&
-                               (!todayMorningOnUserIds.Contains(uid) || CanUserPerformMorningEvening(user, maxShiftsPerDay)) &&
-                               (todayEveningOnUserIds.Contains(uid) || (requestDate.HasValue ? MayUserTakeLabelOnDate(user, ShiftLabel.Evening, requestDate.Value, userWeeklyAlternatingLookup) : MayUserTakeLabel(user, ShiftLabel.Evening)));
+            var canDoMorning = !sets.MorningOffUserIds.Contains(uid) &&
+                               (!sets.TodayNightOnUserIds.Contains(uid) || allowsMn) &&
+                               (!sets.TodayEveningOnUserIds.Contains(uid) || allowsMe) &&
+                               (sets.TodayMorningOnUserIds.Contains(uid) || (requestDate.HasValue ? MayUserTakeLabelOnDate(user, ShiftLabel.Morning, requestDate.Value, userWeeklyAlternatingLookup) : MayUserTakeLabel(user, ShiftLabel.Morning)));
 
-            var canDoNight = !nightOffUserIds.Contains(uid) &&
-                             !todayEveningOnUserIds.Contains(uid) &&
-                             (!todayMorningOnUserIds.Contains(uid) || CanUserPerformMorningNight(user, maxShiftsPerDay)) &&
-                             (todayNightOnUserIds.Contains(uid) || MayUserTakeLabel(user, ShiftLabel.Night));
+            var canDoEvening = !sets.EveningOffUserIds.Contains(uid) &&
+                               !sets.TodayNightOnUserIds.Contains(uid) &&
+                               (!sets.TodayMorningOnUserIds.Contains(uid) || allowsMe) &&
+                               (sets.TodayEveningOnUserIds.Contains(uid) || (requestDate.HasValue ? MayUserTakeLabelOnDate(user, ShiftLabel.Evening, requestDate.Value, userWeeklyAlternatingLookup) : MayUserTakeLabel(user, ShiftLabel.Evening)));
 
-            var canMe = canDoMorning && canDoEvening && CanUserPerformMorningEvening(user, maxShiftsPerDay);
-            var canMn = canDoMorning && canDoNight && CanUserPerformMorningNight(user, maxShiftsPerDay);
+            var canDoNight = !sets.NightOffUserIds.Contains(uid) &&
+                             !sets.TodayEveningOnUserIds.Contains(uid) &&
+                             (!sets.TodayMorningOnUserIds.Contains(uid) || allowsMn) &&
+                             (sets.TodayNightOnUserIds.Contains(uid) || MayUserTakeLabel(user, ShiftLabel.Night));
+
+            var canMe = canDoMorning && canDoEvening && allowsMe;
+            var canMn = canDoMorning && canDoNight && allowsMn;
 
             if (canMe && canMn)
             {
@@ -572,78 +523,23 @@ public static class ApprovedLeaveCapacityValidator
 
         var allRequestsYesterday = (approvedRequestsYesterday ?? Enumerable.Empty<ShiftRequest>()).ToList();
 
-        var fullDayOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.FullDay)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var morningOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Morning)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var eveningOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Evening)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var nightOffUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOffShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Night)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var todayMorningOnUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        (r.ShiftLabel == ShiftLabel.Morning || (r.RequestType == RequestType.FullDay && IsFixedMorning(r.User ?? usersList.FirstOrDefault(u => u.Id == r.UserId)))))
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var todayEveningOnUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        (r.ShiftLabel == ShiftLabel.Evening || (r.RequestType == RequestType.FullDay && IsFixedEvening(r.User ?? usersList.FirstOrDefault(u => u.Id == r.UserId)))))
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var todayNightOnUserIds = allRequestsToday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        (r.ShiftLabel == ShiftLabel.Night || (r.RequestType == RequestType.FullDay && IsFixedNight(r.User ?? usersList.FirstOrDefault(u => u.Id == r.UserId)))))
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
-
-        var yesterdayNightOnUserIds = allRequestsYesterday
-            .Where(r => r.UserId.HasValue &&
-                        r.RequestAction == RequestAction.RequestToBeOnShift &&
-                        r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == ShiftLabel.Night)
-            .Select(r => r.UserId!.Value)
-            .ToHashSet();
+        var sets = ExtractDailyRequestSets(usersList, allRequestsToday, allRequestsYesterday);
 
         var persianDate = DateConverter.ConvertToPersianDate(requestDate);
-        var unreservedYesterdayNight = Math.Max(0, yesterdayNightDemand - yesterdayNightOnUserIds.Count);
+        var unreservedYesterdayNight = Math.Max(0, yesterdayNightDemand - sets.YesterdayNightOnUserIds.Count);
+
+        bool HasApprovedMe(int uid) => sets.TodayMorningOnUserIds.Contains(uid) && sets.TodayEveningOnUserIds.Contains(uid);
+        bool HasApprovedMn(int uid) => sets.TodayMorningOnUserIds.Contains(uid) && sets.TodayNightOnUserIds.Contains(uid);
 
         // ۱. بررسی امکان پوشش تک‌تک شیفت‌ها
         var availableForMorning = usersList
             .Where(u => u.Id.HasValue &&
-                        !fullDayOffUserIds.Contains(u.Id.Value) &&
-                        !yesterdayNightOnUserIds.Contains(u.Id.Value) &&
-                        !morningOffUserIds.Contains(u.Id.Value) &&
-                        (!todayNightOnUserIds.Contains(u.Id.Value) || CanUserPerformMorningNight(u, maxShiftsPerDay)) &&
-                        (!todayEveningOnUserIds.Contains(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) &&
-                        (todayMorningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Morning, requestDate, userWeeklyAlternatingLookup)))
+                        !sets.FullDayOffUserIds.Contains(u.Id.Value) &&
+                        !sets.YesterdayNightOnUserIds.Contains(u.Id.Value) &&
+                        !sets.MorningOffUserIds.Contains(u.Id.Value) &&
+                        (!sets.TodayNightOnUserIds.Contains(u.Id.Value) || HasApprovedMn(u.Id.Value) || CanUserPerformMorningNight(u, maxShiftsPerDay)) &&
+                        (!sets.TodayEveningOnUserIds.Contains(u.Id.Value) || HasApprovedMe(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) &&
+                        (sets.TodayMorningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Morning, requestDate, userWeeklyAlternatingLookup)))
             .ToList();
 
         var effectiveMorningCount = Math.Max(0, availableForMorning.Count - unreservedYesterdayNight);
@@ -655,12 +551,12 @@ public static class ApprovedLeaveCapacityValidator
 
         var availableForEvening = usersList
             .Where(u => u.Id.HasValue &&
-                        !fullDayOffUserIds.Contains(u.Id.Value) &&
-                        !yesterdayNightOnUserIds.Contains(u.Id.Value) &&
-                        !eveningOffUserIds.Contains(u.Id.Value) &&
-                        !todayNightOnUserIds.Contains(u.Id.Value) &&
-                        (!todayMorningOnUserIds.Contains(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) &&
-                        (todayEveningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Evening, requestDate, userWeeklyAlternatingLookup)))
+                        !sets.FullDayOffUserIds.Contains(u.Id.Value) &&
+                        !sets.YesterdayNightOnUserIds.Contains(u.Id.Value) &&
+                        !sets.EveningOffUserIds.Contains(u.Id.Value) &&
+                        !sets.TodayNightOnUserIds.Contains(u.Id.Value) &&
+                        (!sets.TodayMorningOnUserIds.Contains(u.Id.Value) || HasApprovedMe(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) &&
+                        (sets.TodayEveningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Evening, requestDate, userWeeklyAlternatingLookup)))
             .ToList();
 
         if (availableForEvening.Count < eveningDemand)
@@ -671,11 +567,11 @@ public static class ApprovedLeaveCapacityValidator
 
         var availableForNight = usersList
             .Where(u => u.Id.HasValue &&
-                        !fullDayOffUserIds.Contains(u.Id.Value) &&
-                        !nightOffUserIds.Contains(u.Id.Value) &&
-                        !todayEveningOnUserIds.Contains(u.Id.Value) &&
-                        (!todayMorningOnUserIds.Contains(u.Id.Value) || CanUserPerformMorningNight(u, maxShiftsPerDay)) &&
-                        (todayNightOnUserIds.Contains(u.Id.Value) || MayUserTakeLabel(u, ShiftLabel.Night)))
+                        !sets.FullDayOffUserIds.Contains(u.Id.Value) &&
+                        !sets.NightOffUserIds.Contains(u.Id.Value) &&
+                        !sets.TodayEveningOnUserIds.Contains(u.Id.Value) &&
+                        (!sets.TodayMorningOnUserIds.Contains(u.Id.Value) || HasApprovedMn(u.Id.Value) || CanUserPerformMorningNight(u, maxShiftsPerDay)) &&
+                        (sets.TodayNightOnUserIds.Contains(u.Id.Value) || MayUserTakeLabel(u, ShiftLabel.Night)))
             .ToList();
 
         if (availableForNight.Count < nightDemand)
@@ -689,19 +585,19 @@ public static class ApprovedLeaveCapacityValidator
         {
             var availableForMorningOrEvening = usersList
                 .Where(u => u.Id.HasValue &&
-                            !fullDayOffUserIds.Contains(u.Id.Value) &&
-                            !yesterdayNightOnUserIds.Contains(u.Id.Value) &&
-                            !todayNightOnUserIds.Contains(u.Id.Value) &&
-                            ((!morningOffUserIds.Contains(u.Id.Value) && (!todayEveningOnUserIds.Contains(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) && (todayMorningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Morning, requestDate, userWeeklyAlternatingLookup))) ||
-                             (!eveningOffUserIds.Contains(u.Id.Value) && (!todayMorningOnUserIds.Contains(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) && (todayEveningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Evening, requestDate, userWeeklyAlternatingLookup)))))
+                            !sets.FullDayOffUserIds.Contains(u.Id.Value) &&
+                            !sets.YesterdayNightOnUserIds.Contains(u.Id.Value) &&
+                            !sets.TodayNightOnUserIds.Contains(u.Id.Value) &&
+                            ((!sets.MorningOffUserIds.Contains(u.Id.Value) && (!sets.TodayEveningOnUserIds.Contains(u.Id.Value) || HasApprovedMe(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) && (sets.TodayMorningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Morning, requestDate, userWeeklyAlternatingLookup))) ||
+                             (!sets.EveningOffUserIds.Contains(u.Id.Value) && (!sets.TodayMorningOnUserIds.Contains(u.Id.Value) || HasApprovedMe(u.Id.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)) && (sets.TodayEveningOnUserIds.Contains(u.Id.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Evening, requestDate, userWeeklyAlternatingLookup)))))
                 .ToList();
 
             var longShiftMECandidates = availableForMorningOrEvening
-                .Count(u => !morningOffUserIds.Contains(u.Id!.Value) &&
-                            !eveningOffUserIds.Contains(u.Id!.Value) &&
-                            (todayMorningOnUserIds.Contains(u.Id!.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Morning, requestDate, userWeeklyAlternatingLookup)) &&
-                            (todayEveningOnUserIds.Contains(u.Id!.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Evening, requestDate, userWeeklyAlternatingLookup)) &&
-                            CanUserPerformMorningEvening(u, maxShiftsPerDay));
+                .Count(u => !sets.MorningOffUserIds.Contains(u.Id!.Value) &&
+                            !sets.EveningOffUserIds.Contains(u.Id!.Value) &&
+                            (sets.TodayMorningOnUserIds.Contains(u.Id!.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Morning, requestDate, userWeeklyAlternatingLookup)) &&
+                            (sets.TodayEveningOnUserIds.Contains(u.Id!.Value) || MayUserTakeLabelOnDate(u, ShiftLabel.Evening, requestDate, userWeeklyAlternatingLookup)) &&
+                            (HasApprovedMe(u.Id!.Value) || CanUserPerformMorningEvening(u, maxShiftsPerDay)));
 
             var maxLongME = Math.Min(longShiftMECandidates, Math.Min(morningDemand, eveningDemand));
             var totalCoverableME = availableForMorningOrEvening.Count + maxLongME - unreservedYesterdayNight;
@@ -717,7 +613,7 @@ public static class ApprovedLeaveCapacityValidator
 
         // ۳. بررسی ظرفیت کلی شیفت‌های روز
         var availablePersonnel = usersList
-            .Where(u => u.Id.HasValue && !fullDayOffUserIds.Contains(u.Id.Value))
+            .Where(u => u.Id.HasValue && !sets.FullDayOffUserIds.Contains(u.Id.Value))
             .ToList();
 
         var availableLongShifts = CalculateMaxLongShifts(
@@ -741,5 +637,63 @@ public static class ApprovedLeaveCapacityValidator
             contextTitle: null,
             maxShiftsPerDay: maxShiftsPerDay,
             yesterdayNightDemand: yesterdayNightDemand);
+    }
+
+    private sealed record DailyRequestSets(
+        HashSet<int> FullDayOffUserIds,
+        HashSet<int> MorningOffUserIds,
+        HashSet<int> EveningOffUserIds,
+        HashSet<int> NightOffUserIds,
+        HashSet<int> TodayMorningOnUserIds,
+        HashSet<int> TodayEveningOnUserIds,
+        HashSet<int> TodayNightOnUserIds,
+        HashSet<int> YesterdayNightOnUserIds);
+
+    private static DailyRequestSets ExtractDailyRequestSets(
+        IEnumerable<User> users,
+        List<ShiftRequest> allRequestsToday,
+        List<ShiftRequest> allRequestsYesterday)
+    {
+        var userList = users as IList<User> ?? users.ToList();
+        var fullDayOffUserIds = allRequestsToday
+            .Where(r => r.UserId.HasValue &&
+                        r.RequestAction == RequestAction.RequestToBeOffShift &&
+                        r.RequestType == RequestType.FullDay)
+            .Select(r => r.UserId!.Value)
+            .ToHashSet();
+
+        HashSet<int> CollectSpecificOff(ShiftLabel label) => allRequestsToday
+            .Where(r => r.UserId.HasValue &&
+                        r.RequestAction == RequestAction.RequestToBeOffShift &&
+                        r.RequestType == RequestType.SpecificShift &&
+                        ShiftRequestEnumHelpers.HasEffectiveShiftLabel(r.RequestType, r.ShiftLabel, r.TargetPattern, label))
+            .Select(r => r.UserId!.Value)
+            .ToHashSet();
+
+        HashSet<int> CollectTodayOn(ShiftLabel label, Func<User?, bool> isFixedMatcher) => allRequestsToday
+            .Where(r => r.UserId.HasValue &&
+                        r.RequestAction == RequestAction.RequestToBeOnShift &&
+                        (ShiftRequestEnumHelpers.HasEffectiveShiftLabel(r.RequestType, r.ShiftLabel, r.TargetPattern, label) ||
+                         (r.RequestType == RequestType.FullDay && isFixedMatcher(r.User ?? userList.FirstOrDefault(u => u.Id == r.UserId)))))
+            .Select(r => r.UserId!.Value)
+            .ToHashSet();
+
+        var yesterdayNightOnUserIds = allRequestsYesterday
+            .Where(r => r.UserId.HasValue &&
+                        r.RequestAction == RequestAction.RequestToBeOnShift &&
+                        r.RequestType == RequestType.SpecificShift &&
+                        ShiftRequestEnumHelpers.HasEffectiveShiftLabel(r.RequestType, r.ShiftLabel, r.TargetPattern, ShiftLabel.Night))
+            .Select(r => r.UserId!.Value)
+            .ToHashSet();
+
+        return new DailyRequestSets(
+            FullDayOffUserIds: fullDayOffUserIds,
+            MorningOffUserIds: CollectSpecificOff(ShiftLabel.Morning),
+            EveningOffUserIds: CollectSpecificOff(ShiftLabel.Evening),
+            NightOffUserIds: CollectSpecificOff(ShiftLabel.Night),
+            TodayMorningOnUserIds: CollectTodayOn(ShiftLabel.Morning, IsFixedMorning),
+            TodayEveningOnUserIds: CollectTodayOn(ShiftLabel.Evening, IsFixedEvening),
+            TodayNightOnUserIds: CollectTodayOn(ShiftLabel.Night, IsFixedNight),
+            YesterdayNightOnUserIds: yesterdayNightOnUserIds);
     }
 }

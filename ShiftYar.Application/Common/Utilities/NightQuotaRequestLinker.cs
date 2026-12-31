@@ -25,7 +25,8 @@ public static class NightQuotaRequestLinker
     {
         return request.RequestAction == RequestAction.RequestToBeOnShift &&
                request.RequestType == RequestType.SpecificShift &&
-               request.ShiftLabel == ShiftEnums.ShiftLabel.Night;
+               ShiftRequestEnumHelpers.HasEffectiveShiftLabel(
+                   request.RequestType, request.ShiftLabel, request.TargetPattern, ShiftEnums.ShiftLabel.Night);
     }
 
     public static int CountApprovedNightOnRequestsInMonth(

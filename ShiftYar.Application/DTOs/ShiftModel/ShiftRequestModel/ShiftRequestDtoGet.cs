@@ -26,6 +26,10 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequestModel
         //public ShiftDate? ShiftDate { get; set; }
         public RequestType? RequestType { get; set; }
         public ShiftLabel? ShiftLabel { get; set; }
+        /// <summary>
+        /// لیست مؤثر شیفت‌های درخواست «شیفت مشخص» (شامل تک‌شیفت یا ترکیب‌های صبح+عصر / صبح+شب)
+        /// </summary>
+        public List<ShiftLabel> ShiftLabels { get; set; } = new();
         public RequestAction? RequestAction { get; set; }
         public RequestStatus? Status { get; set; }
         public string? Reason { get; set; }

@@ -567,7 +567,9 @@ namespace ShiftYar.Application.Features.UserModel.Services
                     r.Status == RequestStatus.Approved &&
                     r.RequestAction == RequestAction.RequestToBeOnShift &&
                     r.RequestType == RequestType.SpecificShift &&
-                    r.ShiftLabel == ShiftLabel.Night &&
+                    (r.ShiftLabel == ShiftLabel.Night ||
+                     r.TargetPattern == Domain.Enums.ShiftRequestModel.ShiftRequestPattern.MorningNight ||
+                     r.TargetPattern == Domain.Enums.ShiftRequestModel.ShiftRequestPattern.Night) &&
                     r.RequestDate != null &&
                     r.RequestDate >= monthStart &&
                     r.RequestDate <= monthEnd));

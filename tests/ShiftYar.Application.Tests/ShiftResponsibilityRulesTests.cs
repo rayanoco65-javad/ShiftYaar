@@ -1607,12 +1607,13 @@ public class ShiftResponsibilityRulesTests
         var day0 = new DateTime(2026, 12, 22);
         var day1 = day0.AddDays(1);
         var day2 = day0.AddDays(2);
+        var day3 = day0.AddDays(3);
 
         var constraints = new ShiftConstraints
         {
             DepartmentId = 3,
             StartDate = day0,
-            EndDate = day2,
+            EndDate = day3,
             StaffingMode = DepartmentStaffingMode.Hybrid,
             GlobalConstraints = new GlobalConstraints { MaxShiftsPerDay = 2 },
             HardRules = new HardRuleSet
@@ -1658,35 +1659,60 @@ public class ShiftResponsibilityRulesTests
                 },
                 new()
                 {
-                    UserId = 3, UserName = "Helper", IsActive = true, SpecialtyId = 3,
+                    UserId = 3, UserName = "Helper3", IsActive = true, SpecialtyId = 3,
                     ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
                     AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night,
-                    ExactNightShiftCount = 1
+                    ExactNightShiftCount = 1,
+                    UnavailableDates = new List<DateTime> { day3 }
+                },
+                new()
+                {
+                    UserId = 4, UserName = "Helper4", IsActive = true, SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night,
+                    ExactNightShiftCount = 1,
+                    UnavailableShiftSlots = new List<ShiftSlotConstraint>
+                    {
+                        new() { Date = day3, ShiftLabel = ShiftLabel.Morning },
+                        new() { Date = day3, ShiftLabel = ShiftLabel.Evening }
+                    }
+                },
+                new()
+                {
+                    UserId = 5, UserName = "Helper5", IsActive = true, SpecialtyId = 3,
+                    ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Evening | UserShiftPermission.Night,
+                    ExactNightShiftCount = 0,
+                    UnavailableDates = new List<DateTime> { day3 }
                 }
             }
         };
 
         var solution = new ShiftSolution();
-        // day0: U2 Night, U1 Evening, U3 Morning
+        // day0 (swapDate): U2 Night, U1 Evening (target already occupies swapDate), U3 Morning
         solution.AddAssignment(2, 9, day0, ShiftLabel.Night);
         solution.AddAssignment(1, 8, day0, ShiftLabel.Evening);
         solution.AddAssignment(3, 7, day0, ShiftLabel.Morning);
-        // day1: U1 Night (blocks U1 on day2 Morning!), U2 Morning, U3 Evening
-        solution.AddAssignment(1, 9, day1, ShiftLabel.Night);
-        solution.AddAssignment(2, 7, day1, ShiftLabel.Morning);
-        solution.AddAssignment(3, 8, day1, ShiftLabel.Evening);
-        // day2: U3 Night, U2 Evening (conflicts if U2 takes day1 Night!), Morning is MISSING (0/1)
-        solution.AddAssignment(3, 9, day2, ShiftLabel.Night);
-        solution.AddAssignment(2, 8, day2, ShiftLabel.Evening);
+        // day1: U3 Night, U4 Morning, U5 Evening (U1 and U2 are free)
+        solution.AddAssignment(3, 9, day1, ShiftLabel.Night);
+        solution.AddAssignment(4, 7, day1, ShiftLabel.Morning);
+        solution.AddAssignment(5, 8, day1, ShiftLabel.Evening);
+        // day2 (nightDate): U1 Night (blocks U1 on day3 Morning!), U4 Morning, U5 Evening
+        solution.AddAssignment(1, 9, day2, ShiftLabel.Night);
+        solution.AddAssignment(4, 7, day2, ShiftLabel.Morning);
+        solution.AddAssignment(5, 8, day2, ShiftLabel.Evening);
+        // day3 (reliefDate): U4 Night, U2 Evening (conflicts if U2 takes day2 Night!), Morning MISSING (0/1)
+        solution.AddAssignment(4, 9, day3, ShiftLabel.Night);
+        solution.AddAssignment(2, 8, day3, ShiftLabel.Evening);
 
         ShiftCoverageGuard.ForceFillAllMissingCoverage(solution, constraints);
 
-        // باید U1 از شب day1 آزاد شود، با شب day0 از U2 جابه‌جا شود، عصر day2 به U1 داده شود و صبح day2 تکمیل گردد
+        // باید U1 از شب day2 آزاد شود، شب day0 را با U2 جابه‌جا کند (با واگذاری عصر day0 به U2)، عصر day3 را تحویل بگیرد و صبح day3 را تکمیل کند
         Assert.Empty(ShiftCoverageGuard.GetUnderCapacityViolations(solution, constraints));
         Assert.Empty(AdjacentShiftRestGuard.GetViolations(solution, constraints));
         Assert.Equal(1, solution.GetUserAllAssignments(1).Count(a => a.ShiftLabel == ShiftLabel.Night));
         Assert.Equal(1, solution.GetUserAllAssignments(2).Count(a => a.ShiftLabel == ShiftLabel.Night));
-        Assert.Single(solution.GetShiftAssignments(7, day2), a => a.UserId == 1);
+        Assert.Single(solution.GetShiftAssignments(7, day3), a => a.UserId == 1);
     }
 }
 

@@ -183,6 +183,11 @@ public static class CoupledShiftRuleGuard
         DateTime date,
         UserConstraint user)
     {
+        if (shiftReq.SpecialtyRequirements == null || shiftReq.SpecialtyRequirements.Count == 0)
+        {
+            return true;
+        }
+
         var isHoliday = constraints.IsHoliday(date);
         return shiftReq.SpecialtyRequirements.Any(sr =>
             (sr.SpecialtyId == user.SpecialtyId || shiftReq.SpecialtyRequirements.Count == 1) &&

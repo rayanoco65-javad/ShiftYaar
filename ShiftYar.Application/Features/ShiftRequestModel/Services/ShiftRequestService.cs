@@ -110,49 +110,27 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
 
                 entity.RequestDate = DateConverter.ConvertToGregorianDate(dto.RequestPersianDate);
 
+                var normalizeError = await NormalizeSpecificShiftSelectionAsync(entity, dto, userDepatmentId);
+                if (normalizeError != null)
+                {
+                    return ApiResponse<ShiftRequestDtoGet>.Fail(normalizeError);
+                }
+
                 var isFixed = userDepatment?.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
-                var typeError = ValidateOnShiftRequestType(entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed);
+                var typeError = ValidateOnShiftRequestType(
+                    entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed, entity.TargetPattern);
                 if (typeError != null)
                 {
                     return ApiResponse<ShiftRequestDtoGet>.Fail(typeError);
                 }
 
-                if (isFixed && !entity.ShiftLabel.HasValue && entity.RequestAction == RequestAction.RequestToBeOnShift)
+                if (isFixed && !entity.ShiftLabel.HasValue && !entity.TargetPattern.HasValue && entity.RequestAction == RequestAction.RequestToBeOnShift)
                 {
                     entity.ShiftLabel = userDepatment?.ShiftSubType == ShiftEnums.ShiftSubTypes.FixedNight
                         ? ShiftEnums.ShiftLabel.Night
                         : (userDepatment?.ShiftSubType == ShiftEnums.ShiftSubTypes.FixedEvening
                             ? ShiftEnums.ShiftLabel.Evening
                             : ShiftEnums.ShiftLabel.Morning);
-                }
-
-                // فقط مقادیر خارج از enum (مثل Shift.Id=3) را به‌عنوان ShiftId remap کن.
-                // Id=1/2 با Evening/Night هم‌عددند؛ تفسیر آن‌ها به‌عنوان Id درخواست صحیح را خراب می‌کند.
-                if (entity.ShiftLabel.HasValue && entity.RequestType == RequestType.SpecificShift)
-                {
-                    var raw = (int)entity.ShiftLabel.Value;
-                    if (!Enum.IsDefined(typeof(ShiftEnums.ShiftLabel), raw))
-                    {
-                        var (shifts, _) = await _shiftRepository.GetByFilterAsync(
-                            new ShiftFilter
-                            {
-                                DepartmentId = userDepatmentId.Value,
-                                PageNumber = 1,
-                                PageSize = 100
-                            });
-
-                        var (resolved, _) = ShiftLabelResolver.Resolve(raw, shifts.ToList());
-                        if (!Enum.IsDefined(typeof(ShiftEnums.ShiftLabel), (int)resolved))
-                        {
-                            return ApiResponse<ShiftRequestDtoGet>.Fail(
-                                $"مقدار ShiftLabel نامعتبر است ({raw}). باید Morning=0، Evening=1 یا Night=2 باشد.");
-                        }
-
-                        _logger.LogWarning(
-                            "CreateShiftRequest: remapping ShiftLabel raw={Raw} → {Label} (interpreted as ShiftId) for UserId={UserId}",
-                            raw, resolved, dto.UserId);
-                        entity.ShiftLabel = resolved;
-                    }
                 }
 
                 (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null;
@@ -171,8 +149,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     }
                 }
 
-                var eligibilityError = ValidateShiftRequestUserEligibility(
-                    userDepatment, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.RequestDate, alternatingInfo);
+                var eligibilityError = ValidateShiftRequestEligibility(
+                    userDepatment, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.TargetPattern, entity.RequestDate, alternatingInfo);
                 if (eligibilityError != null)
                 {
                     return ApiResponse<ShiftRequestDtoGet>.Fail(eligibilityError);
@@ -313,14 +291,21 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
 
                 _mapper.Map(dto, entity);
 
+                var normalizeError = await NormalizeSpecificShiftSelectionAsync(entity, dto, entity.User?.DepartmentId);
+                if (normalizeError != null)
+                {
+                    return ApiResponse<ShiftRequestDtoGet>.Fail(normalizeError);
+                }
+
                 var isFixed = entity.User?.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
-                var typeError = ValidateOnShiftRequestType(entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed);
+                var typeError = ValidateOnShiftRequestType(
+                    entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed, entity.TargetPattern);
                 if (typeError != null)
                 {
                     return ApiResponse<ShiftRequestDtoGet>.Fail(typeError);
                 }
 
-                if (isFixed && !entity.ShiftLabel.HasValue && entity.RequestAction == RequestAction.RequestToBeOnShift)
+                if (isFixed && !entity.ShiftLabel.HasValue && !entity.TargetPattern.HasValue && entity.RequestAction == RequestAction.RequestToBeOnShift)
                 {
                     entity.ShiftLabel = entity.User?.ShiftSubType == ShiftEnums.ShiftSubTypes.FixedNight
                         ? ShiftEnums.ShiftLabel.Night
@@ -345,8 +330,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     }
                 }
 
-                var eligibilityError = ValidateShiftRequestUserEligibility(
-                    entity.User, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.RequestDate, alternatingInfo);
+                var eligibilityError = ValidateShiftRequestEligibility(
+                    entity.User, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.TargetPattern, entity.RequestDate, alternatingInfo);
                 if (eligibilityError != null)
                 {
                     return ApiResponse<ShiftRequestDtoGet>.Fail(eligibilityError);
@@ -541,6 +526,16 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             RequestType? type,
             ShiftEnums.ShiftLabel? shiftLabel,
             DateTime? requestDate = null,
+            (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null) =>
+            ValidateShiftRequestEligibility(user, action, type, shiftLabel, targetPattern: null, requestDate, alternatingInfo);
+
+        private static string? ValidateShiftRequestEligibility(
+            User? user,
+            RequestAction? action,
+            RequestType? type,
+            ShiftEnums.ShiftLabel? shiftLabel,
+            ShiftRequestPattern? targetPattern = null,
+            DateTime? requestDate = null,
             (bool IsActive, ShiftEnums.ShiftLabel? FirstWeekShift)? alternatingInfo = null)
         {
             if (user == null || action != RequestAction.RequestToBeOnShift)
@@ -549,14 +544,15 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             }
 
             var isFixed = user.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
-            return ValidateOnShiftRequestType(action, type, shiftLabel, isFixed);
+            return ValidateOnShiftRequestType(action, type, shiftLabel, isFixed, targetPattern);
         }
 
         private static string? ValidateOnShiftRequestType(
             RequestAction? action,
             RequestType? type,
             ShiftEnums.ShiftLabel? shiftLabel,
-            bool isFixedShiftUser = false)
+            bool isFixedShiftUser = false,
+            ShiftRequestPattern? targetPattern = null)
         {
             if (action != RequestAction.RequestToBeOnShift)
             {
@@ -573,14 +569,145 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
 
                 return
                     "درخواست حضور کل‌روز مجاز نیست. ترکیب‌های مجاز در یک روز: صبح+عصر یا صبح+شب؛ " +
-                    "برای حضور باید نوع درخواست «شیفت مشخص» باشد و یکی از شیفت‌های صبح، عصر یا شب انتخاب شود.";
+                    "برای حضور باید نوع درخواست «شیفت مشخص» باشد و یکی از شیفت‌های صبح، عصر یا شب یا ترکیب‌های مجاز انتخاب شود.";
             }
 
-            if (type == RequestType.SpecificShift && !shiftLabel.HasValue && !isFixedShiftUser)
+            if (type == RequestType.SpecificShift)
             {
-                return "برای درخواست حضور در شیفت مشخص، انتخاب شیفت (صبح/عصر/شب) الزامی است.";
+                if (targetPattern.HasValue &&
+                    ShiftRequestEnumHelpers.GetPatternLabels(targetPattern.Value).Count == 0)
+                {
+                    return "الگوی شیفت انتخاب‌شده برای درخواست «شیفت مشخص» نامعتبر است.";
+                }
+
+                if (!shiftLabel.HasValue && !targetPattern.HasValue && !isFixedShiftUser)
+                {
+                    return "برای درخواست حضور در شیفت مشخص، انتخاب حداقل یک شیفت (صبح/عصر/شب یا ترکیب‌های صبح+عصر / صبح+شب) الزامی است.";
+                }
             }
 
+            return null;
+        }
+
+        private async Task<string?> NormalizeSpecificShiftSelectionAsync(
+            ShiftRequest entity,
+            ShiftRequestDtoAdd dto,
+            int? departmentId)
+        {
+            if (entity.RequestType == RequestType.FullDay)
+            {
+                entity.ShiftLabel = null;
+                entity.TargetPattern = null;
+                return null;
+            }
+
+            if (entity.RequestType != RequestType.SpecificShift)
+            {
+                return null;
+            }
+
+            IReadOnlyList<Shift>? departmentShifts = null;
+            async Task<IReadOnlyList<Shift>> GetDepartmentShiftsAsync()
+            {
+                if (departmentShifts != null)
+                {
+                    return departmentShifts;
+                }
+
+                if (!departmentId.HasValue)
+                {
+                    departmentShifts = Array.Empty<Shift>();
+                    return departmentShifts;
+                }
+
+                var (shifts, _) = await _shiftRepository.GetByFilterAsync(
+                    new ShiftFilter
+                    {
+                        DepartmentId = departmentId.Value,
+                        PageNumber = 1,
+                        PageSize = 100
+                    });
+                departmentShifts = shifts.ToList();
+                return departmentShifts;
+            }
+
+            async Task<(bool Success, ShiftEnums.ShiftLabel Label, string? Error)> ResolveLabelAsync(ShiftEnums.ShiftLabel candidate)
+            {
+                var raw = (int)candidate;
+                if (Enum.IsDefined(typeof(ShiftEnums.ShiftLabel), raw))
+                {
+                    return (true, candidate, null);
+                }
+
+                var shifts = await GetDepartmentShiftsAsync();
+                var (resolved, _) = ShiftLabelResolver.Resolve(raw, shifts);
+                if (!Enum.IsDefined(typeof(ShiftEnums.ShiftLabel), (int)resolved))
+                {
+                    return (false, default, $"مقدار ShiftLabel نامعتبر است ({raw}). باید Morning=0، Evening=1 یا Night=2 باشد.");
+                }
+
+                _logger.LogWarning(
+                    "ShiftRequest: remapping ShiftLabel raw={Raw} → {Label} (interpreted as ShiftId) for UserId={UserId}",
+                    raw, resolved, entity.UserId ?? dto.UserId);
+                return (true, resolved, null);
+            }
+
+            if (dto.ShiftLabels != null && dto.ShiftLabels.Count > 0)
+            {
+                var normalizedLabels = new List<ShiftEnums.ShiftLabel>(dto.ShiftLabels.Count);
+                foreach (var rawLabel in dto.ShiftLabels)
+                {
+                    var (ok, resolved, error) = await ResolveLabelAsync(rawLabel);
+                    if (!ok)
+                    {
+                        return error;
+                    }
+                    normalizedLabels.Add(resolved);
+                }
+
+                if (!ShiftRequestEnumHelpers.TryResolvePatternFromLabels(
+                        normalizedLabels, out var singleLabel, out var targetPattern, out var comboError))
+                {
+                    return comboError;
+                }
+
+                entity.ShiftLabel = singleLabel;
+                entity.TargetPattern = targetPattern;
+                return null;
+            }
+
+            if (dto.TargetPattern.HasValue)
+            {
+                if (!Enum.IsDefined(typeof(ShiftRequestPattern), dto.TargetPattern.Value))
+                {
+                    return "الگوی شیفت انتخاب‌شده (TargetPattern) نامعتبر است.";
+                }
+
+                var patternLabels = ShiftRequestEnumHelpers.GetPatternLabels(dto.TargetPattern.Value);
+                if (patternLabels.Count == 1)
+                {
+                    entity.ShiftLabel = patternLabels[0];
+                    entity.TargetPattern = null;
+                }
+                else
+                {
+                    entity.ShiftLabel = null;
+                    entity.TargetPattern = dto.TargetPattern.Value;
+                }
+                return null;
+            }
+
+            if (entity.ShiftLabel.HasValue)
+            {
+                var (ok, resolved, error) = await ResolveLabelAsync(entity.ShiftLabel.Value);
+                if (!ok)
+                {
+                    return error;
+                }
+                entity.ShiftLabel = resolved;
+            }
+
+            entity.TargetPattern = null;
             return null;
         }
 
@@ -593,7 +720,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             }
 
             var isFixed = entity.User?.ShiftType == ShiftEnums.ShiftTypes.FixedShift;
-            var typeError = ValidateOnShiftRequestType(entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed);
+            var typeError = ValidateOnShiftRequestType(
+                entity.RequestAction, entity.RequestType, entity.ShiftLabel, isFixed, entity.TargetPattern);
             if (typeError != null)
             {
                 return typeError;
@@ -615,8 +743,8 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 }
             }
 
-            var eligibilityError = ValidateShiftRequestUserEligibility(
-                entity.User, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.RequestDate, alternatingInfo);
+            var eligibilityError = ValidateShiftRequestEligibility(
+                entity.User, entity.RequestAction, entity.RequestType, entity.ShiftLabel, entity.TargetPattern, entity.RequestDate, alternatingInfo);
             if (eligibilityError != null)
             {
                 return eligibilityError;
@@ -641,9 +769,12 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 return leaveCapacityError;
             }
 
+            var effectiveLabels = ShiftRequestEnumHelpers.GetEffectiveShiftLabels(
+                entity.RequestType, entity.ShiftLabel, entity.TargetPattern);
+
             if (entity.RequestAction != RequestAction.RequestToBeOnShift ||
                 entity.RequestType != RequestType.SpecificShift ||
-                !entity.ShiftLabel.HasValue ||
+                effectiveLabels.Count == 0 ||
                 entity.User == null)
             {
                 return null;
@@ -669,7 +800,9 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 },
                 "RequiredSpecialties");
 
-            var matchingShifts = shifts.Where(s => s.Label == entity.ShiftLabel).ToList();
+            var matchingShifts = shifts
+                .Where(s => s.Label.HasValue && effectiveLabels.Contains(s.Label.Value))
+                .ToList();
             var anyShiftRequiresManager = matchingShifts.Any(s =>
                 s.ManagerRequiredCount > 0 ||
                 (s.HolidayManagerRequiredCount ?? 0) > 0 ||
@@ -700,9 +833,12 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
         /// </summary>
         private async Task<string?> ValidateOnShiftCapacityAsync(ShiftRequest entity)
         {
+            var effectiveLabels = ShiftRequestEnumHelpers.GetEffectiveShiftLabels(
+                entity.RequestType, entity.ShiftLabel, entity.TargetPattern);
+
             if (entity.RequestAction != RequestAction.RequestToBeOnShift ||
                 entity.RequestType != RequestType.SpecificShift ||
-                !entity.ShiftLabel.HasValue ||
+                effectiveLabels.Count == 0 ||
                 !entity.RequestDate.HasValue ||
                 entity.User == null ||
                 !entity.User.DepartmentId.HasValue)
@@ -712,7 +848,6 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
 
             var departmentId = entity.User.DepartmentId.Value;
             var requestDate = entity.RequestDate.Value.Date;
-            var shiftLabel = entity.ShiftLabel.Value;
             var isHoliday = await IsHolidayDateAsync(requestDate);
 
             // استخراج تنظیمات چیدمان دپارتمان جهت تعیین حالت (سطح‌بندی vs مسئولیت‌محور)
@@ -760,7 +895,7 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                         r.Status == RequestStatus.Approved &&
                         r.RequestAction == RequestAction.RequestToBeOnShift &&
                         r.RequestType == RequestType.SpecificShift &&
-                        r.ShiftLabel == shiftLabel &&
+                        (r.ShiftLabel != null || r.TargetPattern != null) &&
                         r.RequestDate != null &&
                         r.RequestDate.Value.Date == requestDate &&
                         r.UserId != null &&
@@ -773,15 +908,29 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     requestingUser = departmentUsers.FirstOrDefault(u => u.Id == requestingUser.Id.Value) ?? requestingUser;
                 }
 
-                return ApprovedResponsibilityCapacityValidator.ValidateOnShiftCapacity(
-                    shifts,
-                    shiftLabel,
-                    requestDate,
-                    isHoliday,
-                    requestingUser,
-                    departmentResponsibilities,
-                    approvedRequests,
-                    departmentUsers);
+                foreach (var shiftLabel in effectiveLabels)
+                {
+                    var approvedForLabel = approvedRequests
+                        .Where(r => ShiftRequestEnumHelpers.HasEffectiveShiftLabel(
+                            r.RequestType, r.ShiftLabel, r.TargetPattern, shiftLabel))
+                        .ToList();
+
+                    var capacityError = ApprovedResponsibilityCapacityValidator.ValidateOnShiftCapacity(
+                        shifts,
+                        shiftLabel,
+                        requestDate,
+                        isHoliday,
+                        requestingUser,
+                        departmentResponsibilities,
+                        approvedForLabel,
+                        departmentUsers);
+                    if (capacityError != null)
+                    {
+                        return capacityError;
+                    }
+                }
+
+                return null;
             }
 
             // حالت سطح‌بندی (LevelBased) یا ساده (Simple)
@@ -791,13 +940,7 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
             }
 
             var specialtyId = entity.User.SpecialtyId.Value;
-
-            var capacity = ApprovedOnShiftCapacityValidator.ResolveCapacityForSpecialty(
-                shifts, shiftLabel, specialtyId, ShiftEnums.ResolveDayStaffingType(requestDate, isHoliday));
-            if (capacity <= 0)
-            {
-                return null;
-            }
+            var dayType = ShiftEnums.ResolveDayStaffingType(requestDate, isHoliday);
 
             var (deptUsersForSpecialty, _) = await _repositoryUser.GetByFilterAsync(
                 new SimpleFilter<User>(u =>
@@ -818,23 +961,44 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     r.Status == RequestStatus.Approved &&
                     r.RequestAction == RequestAction.RequestToBeOnShift &&
                     r.RequestType == RequestType.SpecificShift &&
-                    r.ShiftLabel == shiftLabel &&
+                    (r.ShiftLabel != null || r.TargetPattern != null) &&
                     r.RequestDate != null &&
                     r.RequestDate.Value.Date == requestDate &&
                     r.UserId != null &&
                     specialtyUserIds.Contains(r.UserId.Value)),
                 "User");
 
-            var approvedNames = approvedSpecialtyRequests
-                .Select(r => FormatUserDisplayName(r.User))
-                .ToList();
+            foreach (var shiftLabel in effectiveLabels)
+            {
+                var capacity = ApprovedOnShiftCapacityValidator.ResolveCapacityForSpecialty(
+                    shifts, shiftLabel, specialtyId, dayType);
+                if (capacity <= 0)
+                {
+                    continue;
+                }
 
-            return ApprovedOnShiftCapacityValidator.BuildExceededCapacityMessage(
-                approvedSpecialtyRequests.Count,
-                capacity,
-                shiftLabel,
-                requestDate,
-                approvedNames);
+                var approvedForLabel = approvedSpecialtyRequests
+                    .Where(r => ShiftRequestEnumHelpers.HasEffectiveShiftLabel(
+                        r.RequestType, r.ShiftLabel, r.TargetPattern, shiftLabel))
+                    .ToList();
+
+                var approvedNames = approvedForLabel
+                    .Select(r => FormatUserDisplayName(r.User))
+                    .ToList();
+
+                var capacityError = ApprovedOnShiftCapacityValidator.BuildExceededCapacityMessage(
+                    approvedForLabel.Count,
+                    capacity,
+                    shiftLabel,
+                    requestDate,
+                    approvedNames);
+                if (capacityError != null)
+                {
+                    return capacityError;
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -885,7 +1049,9 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                 new SimpleFilter<ShiftRequest>(r =>
                     r.Status == RequestStatus.Approved &&
                     r.RequestAction == RequestAction.RequestToBeOnShift &&
-                    r.ShiftLabel == ShiftEnums.ShiftLabel.Night &&
+                    (r.ShiftLabel == ShiftEnums.ShiftLabel.Night ||
+                     r.TargetPattern == ShiftRequestPattern.MorningNight ||
+                     r.TargetPattern == ShiftRequestPattern.Night) &&
                     r.RequestDate != null &&
                     r.RequestDate.Value.Date == prevDate));
 
@@ -1137,7 +1303,9 @@ namespace ShiftYar.Application.Features.ShiftRequestModel.Services
                     r.Status == RequestStatus.Approved &&
                     r.RequestAction == RequestAction.RequestToBeOnShift &&
                     r.RequestType == RequestType.SpecificShift &&
-                    r.ShiftLabel == ShiftEnums.ShiftLabel.Night &&
+                    (r.ShiftLabel == ShiftEnums.ShiftLabel.Night ||
+                     r.TargetPattern == ShiftRequestPattern.MorningNight ||
+                     r.TargetPattern == ShiftRequestPattern.Night) &&
                     r.RequestDate != null &&
                     r.RequestDate >= monthStart &&
                     r.RequestDate <= monthEnd));

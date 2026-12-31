@@ -219,7 +219,7 @@ public class OrToolsCPSatSchedulerTests
             DepartmentId = 1,
             StartDate = startDate,
             EndDate = endDate,
-            GlobalConstraints = new OrToolsGlobalConstraints { MaxShiftsPerDay = 1 },
+            GlobalConstraints = new OrToolsGlobalConstraints { MaxShiftsPerDay = 2 },
             HardRules = new OrToolsHardRules
             {
                 ForbidDuplicateDailyAssignments = true,
@@ -234,7 +234,10 @@ public class OrToolsCPSatSchedulerTests
                 new()
                 {
                     ShiftId = 1, ShiftIndex = 0, ShiftLabel = ShiftLabel.Morning, DurationMinutes = 360,
-                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement> { new() { SpecialtyId = 1, RequiredTotalCount = 1 } }
+                    SpecialtyRequirements = new List<OrToolsSpecialtyRequirement>
+                    {
+                        new() { SpecialtyId = 1, RequiredTotalCount = 1 }
+                    }
                 },
                 new()
                 {
@@ -248,7 +251,7 @@ public class OrToolsCPSatSchedulerTests
                 {
                     UserId = 1, UserIndex = 0, UserName = "User1", IsActive = true, SpecialtyId = 1,
                     ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
-                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Night,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Night | UserShiftPermission.MorningNightSameDay,
                     MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
                     ExactNightShiftCount = 1,
                     RequiredShiftSlots = new List<(int DateIndex, ShiftLabel Label)> { (1, ShiftLabel.Morning) }
@@ -257,7 +260,7 @@ public class OrToolsCPSatSchedulerTests
                 {
                     UserId = 2, UserIndex = 1, UserName = "User2", IsActive = true, SpecialtyId = 1,
                     ShiftType = ShiftTypes.RotatingShift, ShiftSubType = ShiftSubTypes.ThreeShifts,
-                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Night,
+                    AllowedShiftPermissions = UserShiftPermission.Morning | UserShiftPermission.Night | UserShiftPermission.MorningNightSameDay,
                     MaxConsecutiveShifts = 5, MaxShiftsPerWeek = 6,
                     ExactNightShiftCount = 1
                 }

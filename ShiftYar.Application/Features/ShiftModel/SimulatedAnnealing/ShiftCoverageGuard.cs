@@ -894,7 +894,16 @@ public static class ShiftCoverageGuard
                     {
                         continue;
                     }
-                    var targetOnNightDateWithoutNight = targetWithoutNight;
+                    var targetOnNightDateWithoutNight = targetWithoutNight
+                        .Append(new SaShiftAssignment
+                        {
+                            UserId = targetUser.UserId,
+                            ShiftId = dNight.ShiftId,
+                            Date = swapDate,
+                            ShiftLabel = ShiftLabel.Night,
+                            IsOnCall = false
+                        })
+                        .ToList();
                     var existingLabelsOnNightDate = targetOnNightDateWithoutNight
                         .Where(a => a.Date.Date == nightDate.Date && !a.IsOnCall)
                         .Select(a => a.ShiftLabel)
@@ -2269,9 +2278,12 @@ public static class ShiftCoverageGuard
         {
             var partnerShift = constraints.ShiftRequirements.FirstOrDefault(r => r.ShiftLabel == requiredCoupled.Value);
             var isHoliday = constraints.IsHoliday(date);
-            var hasPartnerCap = partnerShift != null && partnerShift.SpecialtyRequirements.Any(sr =>
-                (sr.SpecialtyId == user.SpecialtyId || partnerShift.SpecialtyRequirements.Count == 1) &&
-                sr.ForDate(date, isHoliday).RequiredTotalCount > 0);
+            var hasPartnerCap = partnerShift != null &&
+                (partnerShift.SpecialtyRequirements == null ||
+                 partnerShift.SpecialtyRequirements.Count == 0 ||
+                 partnerShift.SpecialtyRequirements.Any(sr =>
+                     (sr.SpecialtyId == user.SpecialtyId || partnerShift.SpecialtyRequirements.Count == 1) &&
+                     sr.ForDate(date, isHoliday).RequiredTotalCount > 0));
             if (!hasPartnerCap ||
                 user.UnavailableDates.Any(d => d.Date == date.Date) ||
                 user.UnavailableShiftSlots.Any(s => s.Date.Date == date.Date && s.ShiftLabel == requiredCoupled.Value))

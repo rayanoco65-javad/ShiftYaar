@@ -14,6 +14,10 @@ namespace ShiftYar.Application.DTOs.ShiftModel.ShiftRequestModel
         public string? RequestPersianDate { get; set; }  //تاریخ شمسی مورد درخواست کاربر
         public RequestType? RequestType { get; set; }
         public ShiftLabel? ShiftLabel { get; set; }
+        /// <summary>
+        /// لیست شیفت‌های انتخاب‌شده برای درخواست تک‌روزه «شیفت مشخص» (مثلاً [Morning, Evening] یا [Morning, Night])
+        /// </summary>
+        public List<ShiftLabel>? ShiftLabels { get; set; }
         public RequestAction? RequestAction { get; set; }
         public string? Reason { get; set; }
 
